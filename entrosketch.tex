@@ -39,6 +39,7 @@
 \newcommand{\LOO}{\mathrm{LOO}}
 \newcommand{\bg}{\mathrm{bg}}
 \newcommand{\LLR}{\operatorname{LLR}}
+\newcommand{\clip}{\operatorname{clip}}
 \newcommand{\calX}{\mathcal{X}}
 \newcommand{\calD}{\mathcal{D}}
 \newcommand{\bv}[1]{\bm{#1}}
@@ -60,9 +61,9 @@ via Multi-Order Entropy Context Sketches}}
 \begin{abstract}
 Compression-based machine learning---exemplified by Normalized Compression Distance paired with $k$-Nearest Neighbors (\texttt{gzip+kNN})---offers an attractive schema-free, tokenizer-free paradigm for raw texts and binary streams. Yet classical pairwise compression methods suffer from three fundamental bottlenecks: (i) quadratic $O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$ inference complexity that becomes intractable at scale; (ii) severe metric blindness to continuous numbers (where nearby ASCII values such as \texttt{"99.9"} and \texttt{"100.0"} share zero common bytes); and (iii) lack of calibrated pure-noise rejection (especially under class imbalance) and localized anomaly detection.
 
-We present \textbf{EntroSketch}, a linear-time $O(N)$ streaming learner with fixed $O(C K M)$ memory (independent of stream length $N$) operating directly over arbitrary raw byte sequences. Building on Count-Min $n$-gram sketching and quantile tile coding, EntroSketch integrates four components: (1) a vectorized \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} tracking byte contexts of orders $0 \dots K$ with single-pass $O(\text{total bytes})$ training and $O(L \cdot C)$ inference independent of $N$; (2) \emph{exact per-table 2-hash document-level Leave-One-Out (LOO)} probability evaluation for multi-order background-subtracted Log-Likelihood Ratio (LLR) calibration, coupled with a \emph{Size-Matched Split-Sample Minimum Description Length (MDL)} noise test whose null expectation is identically zero regardless of class imbalance or Count-Min hash collisions; (3) an adaptive-tag \emph{Dual-Grid Multi-Resolution Quantile Byte Codec} (plus delta-quantized byte coding for 1D waveforms) making byte compression smoothly distance-aware and outlier-invariant; and (4) an unsupervised anomaly detector combining global Bits-Per-Byte (BPB) with a maximum localized sliding-window surprise score.
+We present \textbf{EntroSketch}, a linear-time $O(N)$ streaming learner with $N$-independent $O(C K M)$ sketch memory operating directly over arbitrary raw byte sequences. Building on Count-Min $n$-gram sketching and quantile tile coding, EntroSketch integrates four components: (1) a vectorized \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} tracking byte contexts of orders $0 \dots K$ with single-pass $O(\text{total bytes})$ training and $O(L \cdot C)$ inference independent of $N$; (2) \emph{exact per-table 2-hash document-level Leave-One-Out (LOO)} probability evaluation for multi-order background-subtracted Log-Likelihood Ratio (LLR) calibration, preceded by a memory-optimal \emph{Size-Matched Split-Sample Minimum Description Length (MDL)} noise test with Welch--Satterthwaite Student-$t$ calibration whose null expectation is identically zero regardless of class imbalance or Count-Min hash collisions; (3) an adaptive-tag \emph{Dual-Grid Multi-Resolution Quantile Byte Codec} (plus delta-quantized byte coding for 1D waveforms) making byte compression smoothly distance-aware and outlier-invariant; and (4) an unsupervised anomaly detector combining global Bits-Per-Byte (BPB) with a maximum localized sliding-window surprise score.
 
-Across seven real-world and synthetic benchmarks, EntroSketch reaches \textbf{87.97\%} accuracy (Python; 87.83\% Rust) on raw 6-class 20 Newsgroups emails with \emph{zero tokenizer}---outperforming word-level \texttt{TFIDF(20k)+LogReg} (86.12\%) and scaling linearly $O(N)$ vs.\ $O(N^2)$ \texttt{gzip+kNN}, while trailing offline \texttt{CharTFIDF(1--6g)+LinearSVC} (89.27\%, which fits $4.8\times$ slower than Rust EntroSketch's 7.15\,s). It achieves \textbf{99.83\%} on 4-class raw binary network protocols (vs.\ \texttt{gzip+kNN} 62.0\%), \textbf{95.80\%} on noisy 1D waveforms (outperforming Random Forest at 92.8\%, near \texttt{FFT+LogReg} at 96.0\%, and below \texttt{HistGBDT} at 98.4\%), a \textbf{+9.49\%} numeric ablation gain on MagicTelescope via Dual-Grid coding (while trailing tabular \texttt{HistGBDT}), \textbf{1.0000} ROC-AUC on localized HTTP/JSON injection anomalies (vs.\ \texttt{CharTFIDF+IF} 0.4291 and \texttt{Gzip} 0.3746), and \textbf{0.9990} on 1D signal glitches (vs.\ feature-matched \texttt{IsolationForest(amp+d1+d2)} 0.9680 and raw \texttt{IsolationForest} 0.9291). Across 30 pure-noise trials spanning 50/50 random bytes as well as 90/10 and 95/5 imbalanced structured text, the split-sample MDL test yields \textbf{0/30 false positives} while retaining strong power on imbalanced real data ($z=37.0$ on Adult Census). A standalone pure-Rust engine accelerates training by \textbf{1.8$\times$--5.6$\times$} and inference/scoring by \textbf{5.6$\times$--11.8$\times$} (scoring 800 HTTP/JSON logs in 6.9\,ms, $\sim 8.6\,\mu\text{s}$/log). We also openly document memory scaling ($40(C{+}1)$\,MiB at $b=19$), column-order sensitivity on tables, length bias in window scoring, and EntroSketch's blind spot on non-local XOR parity.
+Using a single unified implementation across both Python/NumPy and standalone pure Rust (matching to 4 decimal places across all five canonical tasks), EntroSketch achieves \textbf{87.97\%} accuracy (5-seed mean \textbf{87.87\% $\pm$ 0.49\%}) on raw 6-class 20 Newsgroups emails with \emph{zero tokenizer}---outperforming zero-vocabulary streaming \texttt{HashingVectorizer(\allowbreak char 1--6g)} + \texttt{SGD} (85.03\%) and \texttt{ComplementNB} (84.76\%) as well as word-level \texttt{WordTFIDF(\allowbreak 20k)+LogReg} (86.88\%, which fits faster at 6.28\,s total vs.\ 13.28\,s for Rust EntroSketch), while trailing offline \texttt{CharTFIDF(\allowbreak 1--6g)+LinearSVC} (89.27\%, 20.86\,s Python vectorization + 5.06\,s classifier fit). It reaches \textbf{99.83\%} on 4-class raw binary protocols (vs.\ \texttt{gzip+kNN} 62.0\%), \textbf{96.00\%} on noisy 1D waveforms (matching \texttt{FFT+LogReg} 96.0\%, beating Random Forest 92.8\%, trailing \texttt{HistGBDT} 98.4\%), a \textbf{+9.49\%} numeric gain on MagicTelescope via Dual-Grid coding (5-seed \textbf{83.59\% $\pm$ 0.35\%}, trailing \texttt{HistGBDT}), \textbf{1.0000} ROC-AUC on localized HTTP/JSON injection anomalies (matching unbounded exact-dict Markov-5 at 1.0000 and beating \texttt{CharTFIDF+OneClassSVM} at 0.8887), and \textbf{0.9990} on 1D signal glitches (vs.\ feature-matched \texttt{IsolationForest(amp+d1+d2)} 0.9680). Across 50 pure-noise trials (20 small-$m{=}5$ 99/1 text, plus 10 each of 90/10 text, 95/5 text, and 50/50 random bytes), the Welch--Satterthwaite MDL test yields \textbf{1/50 false positives (2.0\%)} while maintaining 5/5 detection power at 99/1 and 99.5/0.5 binary signal imbalance. Native Rust accelerates unified training by \textbf{2.4$\times$--4.7$\times$} and inference/scoring by \textbf{5.1$\times$--8.8$\times$} (800 logs in 12.1\,ms, $\sim 15.1\,\mu\text{s}$/log). We openly document RAM scaling ($40(C{+}1)$\,MiB at $b=19$), tabular column-order sensitivity, length bias in window scoring, extreme-imbalance power trade-offs, and EntroSketch's blind spot on non-local XOR parity.
 \end{abstract}
 
 % ============================================================================
@@ -82,7 +83,7 @@ Information-theoretic compression-based learning bypasses schema design entirely
 \paragraph{Contributions.} We introduce \textbf{EntroSketch}, a linear-time byte/entropy context-sketch learner with four main contributions:
 \begin{enumerate}[leftmargin=1.5em]
     \item \textbf{$N$-Independent Fixed-Memory Multi-Order Context Sketches:} Adapting Count-Min $n$-gram sketching \cite{cormode2005cms,talbot2007cmslm,goyal2012cms} to recursive multi-order PPM/Dirichlet byte models \cite{cleary1984ppm} with per-class and pooled-background sketches, achieving $O(N)$ single-pass training, streaming \texttt{partial\_fit}, and $O(L \cdot C)$ inference independent of $N$ (Section~\ref{sec:sketch}, Proposition~\ref{prop:valid}).
-    \item \textbf{Exact Per-Table 2-Hash Document LOO \& Imbalance-Proof Split-Sample MDL Test:} Subtracting each document's hashed counts per Count-Min table prior to the $\min$ operator prevents over-subtraction and guarantees $P_k^{\LOO} \in (0, 1]$ for multi-order LLR calibration; for pure-noise detection, a size-matched disjoint split-sample MDL test guarantees identically zero null expectation under arbitrary class imbalance and arbitrary Count-Min hash collisions (Section~\ref{sec:loo}, Proposition~\ref{prop:mdl}).
+    \item \textbf{Exact Per-Table 2-Hash Document LOO \& Memory-Optimal Split-Sample MDL Test:} Subtracting each document's hashed counts per Count-Min table prior to $\min$ prevents over-subtraction and guarantees $P_k^{\LOO} \in (0, 1]$ for multi-order LLR calibration; for pure-noise detection, a size-matched disjoint split-sample MDL test with Welch--Satterthwaite Student-$t$ calibration runs \emph{before} full-sketch allocation (preventing $2\times$ peak RAM) and guarantees identically zero null expectation under arbitrary class imbalance and Count-Min collisions (Section~\ref{sec:loo}, Theorem~\ref{prop:mdl}).
     \item \textbf{Dual-Grid Quantile Byte Codec \& Delta-Byte Signal Coding:} Combining empirical quantile warping with shifted multi-resolution tile coding \cite{albus1975cmac,sutton2018rl} and adaptive 1/2-byte column tags preserves smooth numeric proximity and outlier invariance inside a byte model, while delta-quantized bytes capture 1D waveform derivatives (Section~\ref{sec:numeric}, Proposition~\ref{prop:dualgrid}).
     \item \textbf{Unsupervised Global+Local Surprise Anomaly Detection:} Combining mean BPB with a maximum sliding-window surprise score catches both global shifts and short localized injections in a single linear pass (Section~\ref{sec:anomaly}).
 \end{enumerate}
@@ -96,7 +97,7 @@ Information-theoretic compression-based learning bypasses schema design entirely
 Early work applied character-level Prediction by Partial Matching (PPM) \cite{cleary1984ppm} and statistical compression models directly to text categorization \cite{teahan2003ppm} and spam filtering \cite{bratko2006spam}, demonstrating strong language-agnostic performance via cross-entropy minimization. Cilibrasi and Vit{\'a}nyi \cite{cilibrasi2005ncd} formalized Normalized Compression Distance (NCD) from Kolmogorov complexity, and Jiang et al.\ \cite{jiang2023gzip} popularized \texttt{gzip+kNN} for parameter-free text classification. Unlike unbounded trie-based PPM models (whose memory grows with corpus size) and quadratic \texttt{gzip+kNN}, EntroSketch fixes sketch size independent of $N$, adds multi-order exact 2-hash LOO LLR calibration, provides an imbalance-invariant MDL noise test, and adds continuous numeric/signal codecs.
 
 \paragraph{Sketched Language Models, Universal Coding, and Tile Coding.}
-Using randomized compact sketches---including Bloom filters and Count-Min Sketches \cite{cormode2005cms}---to store $n$-gram language models in fixed memory has a well-established NLP lineage \cite{talbot2007cmslm,goyal2012cms}. Our recursive interpolation connects to Krichevsky--Trofimov (KT) coding \cite{krichevsky1981kt} and Context-Tree Weighting (CTW) \cite{willems1995ctw}, while our out-of-sample bit-gain test draws on Rissanen's Minimum Description Length principle \cite{rissanen1978mdl} and Dawid's prequential framework \cite{dawid1984prequential}. Furthermore, our Dual-Grid shifted discretization is a quantile-warped multi-resolution adaptation of classical CMAC / tile coding \cite{albus1975cmac,sutton2018rl} tailored to byte-level context prefixes. EntroSketch's contribution is uniting these primitives with exact per-table LOO calibration, an imbalance- and collision-invariant split-sample MDL guard, and localized anomaly detection. For long-range cross-field interactions across irregular objects, our companion work on \textbf{ResoHD} \cite{alfarisi2026resohd} provides a structurally complementary global holographic model.
+Using randomized compact sketches---including Bloom filters and Count-Min Sketches \cite{cormode2005cms}---to store $n$-gram language models in fixed memory has a well-established NLP lineage \cite{talbot2007cmslm,goyal2012cms}. Our recursive interpolation connects to Krichevsky--Trofimov (KT) coding \cite{krichevsky1981kt} and Context-Tree Weighting (CTW) \cite{willems1995ctw}, while our out-of-sample bit-gain test draws on Rissanen's Minimum Description Length principle \cite{rissanen1978mdl} and Dawid's prequential framework \cite{dawid1984prequential}. Furthermore, our Dual-Grid shifted discretization is a quantile-warped multi-resolution adaptation of classical CMAC / tile coding \cite{albus1975cmac,sutton2018rl} tailored to byte-level context prefixes. For long-range cross-field interactions across irregular objects, our companion work on \textbf{ResoHD} \cite{alfarisi2026resohd} provides a structurally complementary global holographic model.
 
 % ============================================================================
 \section{Methodology}
@@ -109,7 +110,7 @@ Figure~\ref{fig:arch} illustrates the EntroSketch architecture for supervised cl
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-    node distance=1.05cm and 0.55cm,
+    node distance=1.05cm and 0.85cm,
     box/.style={rectangle, rounded corners=3pt, draw=black!75, fill=blue!5, thick, minimum height=1.05cm, minimum width=2.45cm, align=center, font=\small},
     core/.style={rectangle, rounded corners=3pt, draw=teal!80!black, fill=teal!8, thick, minimum height=1.05cm, minimum width=2.55cm, align=center, font=\small\bfseries},
     guard/.style={rectangle, rounded corners=3pt, draw=orange!80!black, fill=orange!10, thick, minimum height=0.95cm, minimum width=2.25cm, align=center, font=\footnotesize},
@@ -118,26 +119,26 @@ Figure~\ref{fig:arch} illustrates the EntroSketch architecture for supervised cl
     % Top row
     \node[box] (in) {Raw Input $x$\\{\scriptsize Bytes / Text / 1D Signal / JSON}};
     \node[box, right=of in] (ser) {Universal Byte Codec\\{\scriptsize Raw / Delta / Dual-Grid QN}};
-    \node[core, right=of ser] (sk) {2-Hash Count-Min\\Multi-Order PPM ($0\dots K$)};
-    \node[core, right=of sk] (loo) {2-Hash Doc-LOO LLR\\\& Split-Sample MDL};
-    \node[guard, right=1.15cm of loo] (noise) {Pure-Noise Guard\\($z_{\mathrm{MDL}} \le \tau \Rightarrow$ Prior)};
+    \node[core, right=of ser] (mdl) {Split-Sample MDL Test\\{\normalfont\scriptsize (Free Half-Sketches First)}};
+    \node[core, right=of mdl] (sk) {Full 2-Hash Count-Min\\PPM ($0\dots K$) + 2-Hash LOO};
+    \node[guard, right=1.15cm of sk] (noise) {Pure-Noise Guard\\($z_k \le t_{\mathrm{crit}}(\nu_k) \Rightarrow$ Prior)};
 
     % Bottom row
-    \node[box, below=1.25cm of loo] (cal) {Multi-Order LLR Head\\$\bpb_{\bg,k}(x) - \bpb_{c,k}(x)$};
+    \node[box, below=1.25cm of sk] (cal) {Multi-Order LLR Head\\$\bpb_{\bg,k}(x) - \bpb_{c,k}(x)$};
     \node[box, left=of cal] (pred) {Calibrated Prediction\\$O(L \cdot C)$ Inference};
     \node[box, left=of pred] (anom) {Unsupervised Anomaly\\{\scriptsize 0.5 Global + 0.5 Max Window}};
 
     % Arrows
     \draw[arr] (in) -- (ser);
-    \draw[arr] (ser) -- (sk);
-    \draw[arr] (sk) -- (loo);
-    \draw[arr] (loo) -- node[above, align=center, font=\scriptsize] {no\\signal} (noise);
-    \draw[arr] (loo.south) -- node[right, font=\scriptsize] {$z_{\mathrm{MDL}} > \tau$} (cal.north);
+    \draw[arr] (ser) -- (mdl);
+    \draw[arr] (mdl) -- node[above, font=\scriptsize] {pass} (sk);
+    \draw[arr, dashed, orange!80!black] (mdl.north) -- ++(0,0.45) -| node[above, font=\scriptsize, pos=0.25] {no signal (skip full class sketches)} (noise.north);
+    \draw[arr] (sk.south) -- (cal.north);
     \draw[arr] (cal) -- (pred);
-    \draw[arr, dashed, teal!75!black] (sk.south) -- ++(0,-0.55) -| node[above, font=\scriptsize, pos=0.28] {background sketch} (anom.north);
+    \draw[arr, dashed, teal!75!black] (sk.south) -- ++(0,-0.45) -| node[above, font=\scriptsize, pos=0.28] {background sketch} (anom.north);
 \end{tikzpicture}%
 }
-\caption{EntroSketch architecture. Arbitrary inputs are mapped into byte streams (preserving continuous proximity via Dual-Grid quantile tile-coding or delta-bytes), ingested in a single $O(N)$ pass into fixed-memory Count-Min PPM sketches, tested for pure noise via an imbalance-invariant split-sample MDL guard, calibrated via exact per-table 2-hash LOO log-likelihood ratios, and reused for unsupervised anomaly detection.}
+\caption{EntroSketch architecture. Arbitrary inputs are mapped into byte streams, screened for pure noise via the imbalance- and collision-invariant Split-Sample MDL test \emph{before} full-sketch allocation (freeing half-sketches immediately so peak RAM never doubles), then ingested in a single $O(N)$ pass into full Count-Min PPM sketches with exact per-table 2-hash LOO LLR calibration.}
 \label{fig:arch}
 \end{figure}
 
@@ -163,10 +164,10 @@ Starting from the uniform 8-bit base $P_{-1}(b) = 1/256$, we recursively compute
     \end{cases}
     \label{eq:ppm}
 \end{align}
-with $\bpb_0(x) = 8.0$ if $L = 0$ and decreasing backoff concentrations $\alpha_k > 0$ (default $\alpha = [1.0, 4.0, 3.0, 2.5, 2.0, 1.5]$). Note that while $\bpb_k(x)$ sums from $t=k$ so every term has a full $k$-byte context, leading header/magic bytes $b_0 \dots b_{k-1}$ are explicitly captured by the lower orders $0 \dots k-1$ inside the multi-order LLR feature vector (Eq.~\eqref{eq:llr}).
+with $\bpb_0(x) = 8.0$ if $L = 0$ and decreasing backoff concentrations $\alpha_k > 0$ (default $\alpha = [1.0, 4.0, 3.0, 2.5, 2.0, 1.5]$). Leading header/magic bytes $b_0 \dots b_{k-1}$ are captured by lower orders $0 \dots k-1$ inside the multi-order LLR feature vector (Eq.~\eqref{eq:llr}).
 
 \paragraph{Concrete Memory Accounting.}
-Each sketch occupies $4 K M \times 4\text{ bytes} + 1\text{\,KiB}$ ($O(KM)$, independent of stream length $N$). At $K=5, b=18$, one sketch uses $20\text{\,MiB}$; at $K=5, b=19$, one sketch uses $40\text{\,MiB}$, meaning $C = 6$ classes plus $1$ background sketch requires $\mathbf{280\text{\,MiB}}$ RAM (and $C = 20$ classes would require $\mathbf{840\text{\,MiB}}$, substantially larger than sparse linear weights such as \texttt{TFIDF(20k)+LogReg} at $< 1\text{\,MiB}$). Thus ``fixed memory'' means $O(1)$ in training corpus size $N$, not negligible RAM when $C$ and $M$ are large.
+Each sketch occupies $4 K M \times 4\text{ bytes} + 1\text{\,KiB}$ ($O(KM)$, independent of stream length $N$). At $K=5, b=18$, one sketch uses $20\text{\,MiB}$; at $K=5, b=19$, one sketch uses $40\text{\,MiB}$, meaning $C = 6$ classes plus $1$ background sketch requires $\mathbf{280\text{\,MiB}}$ RAM (and $C = 20$ classes would require $\mathbf{840\text{\,MiB}}$, much larger than sparse linear models such as \texttt{WordTFIDF(20k)+LogReg} at $< 1\text{\,MiB}$). Because Algorithm~\ref{alg:entrosketch} executes and frees the $C$ split-sample half-sketches \emph{prior} to allocating full sketches, peak training RAM never exceeds $(C+1)\cdot 4KM \cdot 4$ bytes (and drops to $C$ temporary half-sketches + $1$ background sketch on pure noise).
 
 \begin{proposition}[Bounded Pseudo-Probability, Graceful Backoff, and $N$-Independent Memory]
 \label{prop:valid}
@@ -178,64 +179,66 @@ Under Eq.~\eqref{eq:cms}--\eqref{eq:ppm} with $\alpha_k > 0$:
 \end{enumerate}
 \end{proposition}
 \begin{proof}
-By Eq.~\eqref{eq:cms}, $0 \le \hat{c}(\ctx_k, b_t) \le \hat{c}(\ctx_k)$. Inductively assuming $P_{k-1} \in (0, 1]$ (base $P_{-1} = 2^{-8} \in (0, 1]$), the numerator satisfies $0 < \alpha_k P_{k-1} \le \hat{c}(\ctx_k, b_t) + \alpha_k P_{k-1} \le \hat{c}(\ctx_k) + \alpha_k$, proving $P_k \in (0, 1]$ and $-\log_2 P_k \ge 0$. Because Count-Min estimates satisfy $\sum_b \hat{c}(\ctx_k, b) \ge \hat{c}(\ctx_k)$ with equality when no transition collisions occur, $P_k$ converges to an exact normalized PMF as $M \to \infty$. Setting $\hat{c}(\ctx_k) = 0$ forces $\hat{c}(\ctx_k, b_t) = 0$ and hence $P_k = (\alpha_k P_{k-1})/\alpha_k = P_{k-1}$. Part (c) follows directly from the fixed table dimensions.
+By Eq.~\eqref{eq:cms}, $0 \le \hat{c}(\ctx_k, b_t) \le \hat{c}(\ctx_k)$. Inductively assuming $P_{k-1} \in (0, 1]$ (base $P_{-1} = 2^{-8} \in (0, 1]$), the numerator satisfies $0 < \alpha_k P_{k-1} \le \hat{c}(\ctx_k, b_t) + \alpha_k P_{k-1} \le \hat{c}(\ctx_k) + \alpha_k$, proving $P_k \in (0, 1]$ and $-\log_2 P_k \ge 0$. Because Count-Min estimates satisfy $\sum_b \hat{c}(\ctx_k, b) \ge \hat{c}(\ctx_k)$ with equality when no transition collisions occur, $P_k$ converges to an exact normalized PMF as $M \to \infty$. Setting $\hat{c}(\ctx_k) = 0$ forces $\hat{c}(\ctx_k, b_t) = 0$ and hence $P_k = P_{k-1}$. Part (c) follows directly from the fixed table dimensions.
 \end{proof}
 
 % ----------------------------------------------------------------------------
 \subsection{Exact Per-Table 2-Hash Document LOO and Split-Sample MDL Noise Test}
 \label{sec:loo}
 
-For $C$-class classification, EntroSketch maintains one pooled background sketch $\mathcal{S}_{\bg}$ (updated with all training documents) and $C$ per-class sketches $\{\mathcal{S}_c\}_{c=1}^C$. When scoring a training document $x_i$ against any sketch that ingested $x_i$ (to construct leakage-free calibration features), naive evaluation leaks $x_i$'s own $n$-grams into $\hat{c}$. Because every Count-Min table is strictly additive, we perform \textbf{exact per-table 2-hash document-level Leave-One-Out (LOO)} in $O(L_i)$ by counting $x_i$'s own slot hits $n_{x_i, r}^{(c)}(h_r(\ctx_k))$ and $n_{x_i, r}^{(p)}(g_r(\ctx_k, b_t))$ independently for \emph{each} hash table $r \in \{1, 2\}$, subtracting \emph{prior} to the $\min$ operator, and clamping transitions to context counts:
+For $C$-class classification, EntroSketch maintains one pooled background sketch $\mathcal{S}_{\bg}$ and $C$ per-class sketches $\{\mathcal{S}_c\}_{c=1}^C$. When scoring a training document $x_i$ against any sketch that ingested $x_i$ (to construct leakage-free calibration features), naive evaluation leaks $x_i$'s own $n$-grams into $\hat{c}$. Because every Count-Min table is strictly additive, we perform \textbf{exact per-table 2-hash document-level Leave-One-Out (LOO)} in $O(L_i)$ by counting $x_i$'s own slot hits $n_{x_i, r}^{(c)}(h_r(\ctx_k))$ and $n_{x_i, r}^{(p)}(g_r(\ctx_k, b_t))$ independently for \emph{each} hash table $r \in \{1, 2\}$, subtracting \emph{prior} to $\min$, and clamping transitions to context counts:
 \begin{align}
     \hat{c}^{\LOO}(\ctx_k) &= \min_{r \in \{1, 2\}} \max\!\Big(0,\; T_r^{(k)}[h_r(\ctx_k)] - n_{x_i, r}^{(c)}\big(h_r(\ctx_k)\big)\Big), \nonumber \\
     \hat{c}^{\LOO}(\ctx_k, b_t) &= \min\!\left(\hat{c}^{\LOO}(\ctx_k),\; \min_{r \in \{1, 2\}} \max\!\Big(0,\; P_r^{(k)}[g_r(\ctx_k, b_t)] - n_{x_i, r}^{(p)}\big(g_r(\ctx_k, b_t)\big)\Big)\right).
     \label{eq:doc_loo}
 \end{align}
-Crucially, subtracting per table before $\min$ reproduces the exact Count-Min state obtained had $x_i$ never been inserted into the sketch, and the outer clamp $\hat{c}^{\LOO}(\ctx_k, b_t) \le \hat{c}^{\LOO}(\ctx_k)$ preserves Proposition~\ref{prop:valid}(a) ($P_k^{\LOO} \in (0, 1]$ and $-\log_2 P_k^{\LOO} \ge 0$) unconditionally even under intra-document hash collisions.
+Subtracting per table before $\min$ reproduces the exact Count-Min state obtained had $x_i$ never been inserted, and the outer clamp $\hat{c}^{\LOO}(\ctx_k, b_t) \le \hat{c}^{\LOO}(\ctx_k)$ preserves Proposition~\ref{prop:valid}(a) ($P_k^{\LOO} \in (0, 1]$ and $-\log_2 P_k^{\LOO} \ge 0$) unconditionally.
 
-\paragraph{Why Naive LOO Peer Tests Fail Under Class Imbalance.}
-Suppose $I(X; Y) = 0$ on structured text, yet classes are imbalanced (e.g., 90\% vs.\ 10\%). If one evaluates full-class sketches directly, the majority sketch is trained on $9\times$ more documents and compresses \emph{every} document better than the minority sketch; averaging $\bpb_{\mathrm{other}} - \bpb_{y_i}$ across 90\% majority and 10\% minority rows produces a strongly positive expected bias ($+0.8\Delta \gg 0$), causing catastrophic false positives. Furthermore, Count-Min super-normalization ($\sum_b P_k > 1$) invalidates applying Gibbs' inequality directly to hash-collided sketches, and LOO rows exhibit mutual U-statistic dependence.
-
-\paragraph{Exact Size-Matched Split-Sample MDL Pure-Noise Test.}
-To eliminate \emph{all three} pitfalls simultaneously (class imbalance, Count-Min super-normalization, and LOO cross-sample dependence), let $n_{\min} = \min_c N_c$ and set $m = \min(\lfloor n_{\min}/2 \rfloor, \max(2, \lfloor 2000/C \rfloor))$ (halting with $\text{signal\_detected} = \text{false}$ if $C < 2$ or $n_{\min} < 4$). From each class $c$, we sample two strictly disjoint subsets of equal size $m$: $\calD_{\mathrm{fit}, c}$ and $\calD_{\mathrm{val}, c}$. We fit equal-size half-sketches $\tilde{\mathcal{S}}_c$ on $\calD_{\mathrm{fit}, c}$, evaluate strictly held-out documents $\calD_{\mathrm{val}} = \bigcup_{c=1}^C \calD_{\mathrm{val}, c}$ without LOO subtraction, and compute per-document peer bit-gains, grand means, and stratified within-class standard errors:
+\paragraph{Exact Size-Matched Split-Sample MDL Pure-Noise Test (Welch--Satterthwaite).}
+Naive LOO peer tests fail under class imbalance (e.g., 90/10 structured text, where the majority sketch compresses all documents better and creates positive bias $+0.8\Delta \gg 0$ under $H_0$), while Count-Min super-normalization invalidates direct Gibbs arguments and LOO rows carry cross-sample dependence. To resolve all three issues simultaneously without doubling peak RAM, we execute a size-matched split-sample test \emph{before} allocating full sketches. Let $n_{\min} = \min_c N_c$; if $C < 2$ or $n_{\min} < 10$, we abstain ($\text{signal\_detected} = \text{false}$). Otherwise set $m = \min(\lfloor n_{\min}/2 \rfloor, \max(5, \lfloor 2000/C \rfloor)) \ge 5$. From each class $c$, we sample two disjoint subsets of equal size $m$: $\calD_{\mathrm{fit}, c}$ and $\calD_{\mathrm{val}, c}$. We fit temporary half-sketches $\tilde{\mathcal{S}}_c$ on $\calD_{\mathrm{fit}, c}$, score the strictly held-out $\calD_{\mathrm{val}} = \bigcup_{c=1}^C \calD_{\mathrm{val}, c}$ without LOO subtraction, and immediately free $\{\tilde{\mathcal{S}}_c\}$. For each order $k \in \{0, \dots, K\}$, define the peer bit-gain, grand mean, per-stratum unbiased variance $s_{c,k}^2$, stratified standard error, and Welch--Satterthwaite effective degrees of freedom $\nu_k$:
 \begin{align}
     \Delta H_{i, k} &= \left(\frac{1}{C - 1}\sum_{c' \neq y_i} \widetilde{\bpb}_{c', k}(x_i)\right) - \widetilde{\bpb}_{y_i, k}(x_i), \qquad
     \overline{\Delta H}_k = \frac{1}{C m}\sum_{c=1}^C \sum_{i \in \calD_{\mathrm{val}, c}} \Delta H_{i, k}, \nonumber \\
-    \mathrm{SE}_{\mathrm{strat}, k} &= \sqrt{\frac{1}{C^2 m}\sum_{c=1}^C \widehat{\Var}_{i \in \calD_{\mathrm{val}, c}}(\Delta H_{i, k})}, \qquad
-    z_{\mathrm{MDL}} = \max_{0 \le k \le K} \frac{\overline{\Delta H}_k}{\mathrm{SE}_{\mathrm{strat}, k}}.
+    \mathrm{SE}_{\mathrm{strat}, k} &= \sqrt{\frac{1}{C^2 m}\sum_{c=1}^C s_{c,k}^2}, \qquad
+    \nu_k = (m - 1)\frac{\left(\sum_{c=1}^C s_{c,k}^2\right)^2}{\sum_{c=1}^C s_{c,k}^4} \in [m - 1,\; C(m - 1)],
     \label{eq:mdl_gain}
 \end{align}
+with zero-variance guard $z_k = 0$ whenever $\sum_{c=1}^C s_{c,k}^2 \le 10^{-18}$ and $z_k = \overline{\Delta H}_k / \mathrm{SE}_{\mathrm{strat}, k}$ otherwise. Fixing nominal per-order tail $\alpha_{\mathrm{ord}} = 1 - \Phi(\tau_{\mathrm{MDL}})$ (default $\tau_{\mathrm{MDL}} = 3.1 \Rightarrow \alpha_{\mathrm{ord}} \approx 0.000968$), we reject $H_0$ if any order $k$ satisfies both $\overline{\Delta H}_k > 10^{-4}$ and $z_k > t_{1 - \alpha_{\mathrm{ord}},\,\nu_k}$ (evaluated to $< 0.3\%$ accuracy for $\nu_k \ge 8$ via the 4-term Cornish--Fisher Student-$t$ quantile expansion, converging to $\tau_{\mathrm{MDL}}$ as $\nu_k \to \infty$).
 
 \begin{theorem}[Imbalance- and Collision-Invariant Split-Sample MDL Pure-Noise Guard]
 \label{prop:mdl}
-Consider the size-matched split-sample statistic in Eq.~\eqref{eq:mdl_gain} with arbitrary class counts $N_1, \dots, N_C \ge 4$ and arbitrary Count-Min table size $M \ge 1$:
+Consider the size-matched split-sample statistic in Eq.~\eqref{eq:mdl_gain} with $n_{\min} \ge 10$ ($m \ge 5$) and arbitrary Count-Min table size $M \ge 1$:
 \begin{enumerate}[label=(\alph*),leftmargin=1.8em]
-    \item \textbf{Exact Null Unbiasedness \& Conditional Independence:} Under $H_0$ ($I(X; Y) = 0$, i.e., $P_{X \mid Y=c} = P_X$ for all $c$), conditional on the fitted half-sketches $\{\tilde{\mathcal{S}}_c\}_{c=1}^C$, the $C m$ held-out gains $\{\Delta H_{i,k}\}$ are mutually independent across $i$, and
+    \item \textbf{Null Unbiasedness \& Welch--Satterthwaite Calibration:} Under $H_0$ ($I(X; Y) = 0$, i.e., $P_{X \mid Y=c} = P_X$ for all $c$), conditional on the fitted half-sketches $\{\tilde{\mathcal{S}}_c\}_{c=1}^C$, the $C m$ held-out gains $\{\Delta H_{i,k}\}$ are mutually independent across $i$, and
     \begin{equation}
         \E\!\left[\overline{\Delta H}_k \,\middle|\, \{\tilde{\mathcal{S}}_c\}_{c=1}^C\right] \equiv 0
         \label{eq:exact_zero}
     \end{equation}
-    holds \emph{identically} for every order $k \in \{0, \dots, K\}$, regardless of class imbalance $(N_1, \dots, N_C)$ and regardless of Count-Min hash collisions or super-normalization ($\sum_b P_k \ge 1$). Consequently, provided $\Var(\Delta H_{i,k} \mid \{\tilde{\mathcal{S}}_c\}) \in (0, \infty)$, $\overline{\Delta H}_k / \mathrm{SE}_{\mathrm{strat}, k} \xrightarrow{d} \mathcal{N}(0, 1)$ as $m \to \infty$, so a Bonferroni-adjusted threshold $\tau_{\mathrm{MDL}} = 3.1$ controls family-wise Type I error across $K+1 = 6$ orders at $\alpha_{\mathrm{FWER}} \le 6 \cdot (1 - \Phi(3.1)) \approx 0.0058$.
-    \item \textbf{Consistency Under True Signal (Low-Collision Regime):} When $I(X; Y) > 0$ (so $P_{X \mid Y=c}$ differs across classes at some order $k$), in the low-collision regime ($M \to \infty$, where Count-Min overcounting vanishes and $P_k$ converges to a proper probability distribution obeying Kraft's and Gibbs' inequalities), $\overline{\Delta H}_k \xrightarrow{p} \frac{1}{C(C-1)}\sum_{c \neq c'} D_{\mathrm{KL}}\!\big(P_c^{(k)} \,\|\, P_{c'}^{(k)}\big) > 0$ and $z_{\mathrm{MDL}} \to +\infty$ as $m \to \infty$.
+    holds \emph{identically} for every order $k \in \{0, \dots, K\}$, regardless of class imbalance $(N_1, \dots, N_C)$ and regardless of Count-Min hash collisions or super-normalization ($\sum_b P_k \ge 1$). For small $m$, comparing $z_k$ against $t_{1 - \alpha_{\mathrm{ord}},\,\nu_k}$ accounts for variance-estimation degrees of freedom $\nu_k$ (exact under Gaussian stratum errors), and as $m \to \infty$ (with $\Var(\Delta H_{i,k} \mid \{\tilde{\mathcal{S}}_c\}) \in (0, \infty)$), $z_k \xrightarrow{d} \mathcal{N}(0, 1)$ and $t_{1 - \alpha_{\mathrm{ord}},\,\nu_k} \to \tau_{\mathrm{MDL}}$, controlling family-wise Type I error across $K+1 = 6$ orders at $\alpha_{\mathrm{FWER}} \le 6 \cdot (1 - \Phi(3.1)) \approx 0.0058$.
+    \item \textbf{Consistency Under True Signal (Low-Collision Regime):} Suppose each class generates stationary ergodic byte sequences with order-$k$ context marginal $\pi_c^{(k)}$ and conditional next-byte law $P_c(\cdot \mid \ctx_k)$ differing across classes. In the low-collision regime ($M \to \infty$, where $P_k$ converges to a proper PMF obeying Kraft's and Gibbs' inequalities): if class supports overlap ($P_c \ll P_{c'}$), then as $m \to \infty$,
+    \begin{equation}
+        \overline{\Delta H}_k \;\xrightarrow{p}\; \frac{1}{C(C-1)}\sum_{c \neq c'} \E_{\ctx_k \sim \pi_c^{(k)}}\!\left[D_{\mathrm{KL}}\!\big(P_c(\cdot \mid \ctx_k) \,\|\, P_{c'}(\cdot \mid \ctx_k)\big)\right] > 0;
+    \end{equation}
+    if some transition has positive probability under $P_c$ and zero under $P_{c'}$ ($D_{\mathrm{KL}} = +\infty$), fixed Dirichlet smoothing $\alpha_k > 0$ yields $\overline{\Delta H}_k = \Omega(\log m) \to +\infty$, so $z_k \to +\infty$ in either case.
 \end{enumerate}
 \end{theorem}
 \begin{proof}
-(a) Condition on $\{\tilde{\mathcal{S}}_c\}_{c=1}^C$. Because $\calD_{\mathrm{val}}$ is disjoint from $\calD_{\mathrm{fit}}$ and $P_{X \mid Y=c} = P_X$ under $H_0$, every held-out document $x_i \in \calD_{\mathrm{val}}$ is an independent draw from $P_X$ independent of $\{\tilde{\mathcal{S}}_c\}$. Thus $\{\Delta H_{i,k}\}_{i \in \calD_{\mathrm{val}}}$ are conditionally mutually independent. Let $\mu_{c, k} = \E_{X \sim P_X}[\widetilde{\bpb}_{c, k}(X) \mid \{\tilde{\mathcal{S}}_{c'}\}]$ denote the arbitrary expected score of sketch $\tilde{\mathcal{S}}_c$ (requiring neither Kraft's inequality nor collision-free counts). For any $i \in \calD_{\mathrm{val}, c}$, $\E[\Delta H_{i,k} \mid \{\tilde{\mathcal{S}}_{c'}\}] = \frac{1}{C-1}\sum_{c' \neq c}\mu_{c', k} - \mu_{c, k}$. Averaging equally over the $C$ equal-size validation strata gives
+(a) Condition on $\{\tilde{\mathcal{S}}_c\}_{c=1}^C$. Because $\calD_{\mathrm{val}}$ is disjoint from $\calD_{\mathrm{fit}}$ and $P_{X \mid Y=c} = P_X$ under $H_0$, all $C m$ documents in $\calD_{\mathrm{val}}$ are independent draws from $P_X$ independent of $\{\tilde{\mathcal{S}}_c\}$, making $\{\Delta H_{i,k}\}$ conditionally mutually independent. Letting $\mu_{c, k} = \E_{X \sim P_X}[\widetilde{\bpb}_{c, k}(X) \mid \{\tilde{\mathcal{S}}_{c'}\}]$ (requiring neither Kraft's inequality nor collision-free tables), $\E[\Delta H_{i,k} \mid \{\tilde{\mathcal{S}}_{c'}\}, y_i = c] = \frac{1}{C-1}\sum_{c' \neq c}\mu_{c', k} - \mu_{c, k}$. Averaging equally over the $C$ equal-size strata yields
 \[
     \E\!\left[\overline{\Delta H}_k \,\middle|\, \{\tilde{\mathcal{S}}_{c'}\}\right]
     = \frac{1}{C}\sum_{c=1}^C \left(\frac{1}{C-1}\sum_{c' \neq c}\mu_{c', k} - \mu_{c, k}\right)
     = \frac{1}{C}\sum_{c=1}^C \mu_{c, k} - \frac{1}{C}\sum_{c=1}^C \mu_{c, k} \equiv 0.
 \]
-The conditional variance of $\overline{\Delta H}_k$ is exactly $\frac{1}{C^2 m}\sum_{c=1}^C \Var(\Delta H_{i,k} \mid \{\tilde{\mathcal{S}}_{c'}\}, y_i = c)$, which is consistently estimated by $\mathrm{SE}_{\mathrm{strat}, k}^2$ (absorbing any between-stratum mean differences $\mu_{c,k}$ rather than inflating variance). Asymptotic normality follows by the Lindeberg--Feller CLT, and a union bound over $K+1$ orders gives $\alpha_{\mathrm{FWER}} \le (K+1)(1 - \Phi(\tau_{\mathrm{MDL}}))$.
-(b) In the low-collision limit ($M \to \infty$), each Dirichlet/PPM estimator $\tilde{\mathcal{S}}_c$ defines a proper normalized PMF ($\sum_b P_{c,k}(b \mid \ctx_k) = 1$) consistent for the true order-$k$ conditional law $P_c^{(k)}$ as $m \to \infty$. By Gibbs' inequality, $\E_{X \sim P_c}[-\log_2 P_{c',k}(X) + \log_2 P_{c,k}(X)] = D_{\mathrm{KL}}(P_c^{(k)} \| P_{c'}^{(k)}) \ge 0$, strictly positive whenever $P_c^{(k)} \neq P_{c'}^{(k)}$, yielding $\overline{\Delta H}_k \xrightarrow{p} \frac{1}{C(C-1)}\sum_{c \neq c'} D_{\mathrm{KL}}(P_c^{(k)} \| P_{c'}^{(k)}) > 0$.
+The conditional variance of $\overline{\Delta H}_k$ is $\frac{1}{C^2 m}\sum_{c=1}^C \sigma_{c,k}^2$, estimated unbiasedly by $\mathrm{SE}_{\mathrm{strat},k}^2$ with Welch--Satterthwaite degrees of freedom $\nu_k$ (matching the first two moments of $\sum_c s_{c,k}^2$ to a scaled $\chi_{\nu_k}^2$). Asymptotic normality follows by Lindeberg--Feller CLT, and a union bound over $K+1$ orders gives $\alpha_{\mathrm{FWER}} \le (K+1)\alpha_{\mathrm{ord}}$.
+(b) As $M \to \infty$, each Dirichlet/PPM estimator $\tilde{\mathcal{S}}_c$ defines a proper PMF consistent for $P_c(\cdot \mid \ctx_k)$ as $m \to \infty$. On overlapping support, Gibbs' inequality per context gives $\E_{b \sim P_c(\cdot \mid \ctx_k)}[-\log_2 P_{c'}(b \mid \ctx_k) + \log_2 P_c(b \mid \ctx_k)] = D_{\mathrm{KL}}(P_c(\cdot \mid \ctx_k) \| P_{c'}(\cdot \mid \ctx_k)) \ge 0$, strictly positive whenever conditional laws differ. When a transition has zero probability under $P_{c'}$, its smoothed posterior under $\tilde{\mathcal{S}}_{c'}$ decays as $\Theta(1/m)$ while remaining $\Theta(1)$ under $\tilde{\mathcal{S}}_c$, producing $\Omega(\log m)$ excess bits.
 \end{proof}
 
-If $z_{\mathrm{MDL}} > \tau_{\mathrm{MDL}} = 3.1$ (and $\max_k \overline{\Delta H}_k > 10^{-4}$), we form the compact $C(K+1)$-dimensional background-subtracted Log-Likelihood Ratio (LLR) feature vector using the full sketches and exact 2-hash LOO (Eq.~\eqref{eq:doc_loo}):
+When signal is detected, we allocate and populate full sketches $(\mathcal{S}_{\bg}, \{\mathcal{S}_c\})$, compute exact per-table 2-hash LOO Log-Likelihood Ratios (Eq.~\eqref{eq:doc_loo}) on up to 4,000 training documents:
 \begin{equation}
     \LLR_{c, k}(x) = \bpb_{\bg, k}(x) - \bpb_{c, k}(x), \qquad c \in \{1,\dots,C\},\;\; k \in \{0,\dots,K\},
     \label{eq:llr}
 \end{equation}
-and fit a lightweight $L_2$-regularized multinomial logistic calibrator over the LOO LLR features (common boilerplate cancels as $\bpb_{\bg} \approx \bpb_c \Rightarrow \LLR \approx 0$). Otherwise ($\text{signal\_detected} = \text{false}$), EntroSketch outputs exact class priors.
+and fit an $L_2$-regularized multinomial logistic calibrator. Otherwise ($\text{signal\_detected} = \text{false}$), we skip allocating all $C$ class sketches and output exact class priors.
 
 % ----------------------------------------------------------------------------
 \subsection{Numeric-Aware Byte Serialization: Dual-Grid Quantile Codec \& Delta-Bytes}
@@ -244,13 +247,13 @@ and fit a lightweight $L_2$-regularized multinomial logistic calibrator over the
 Raw byte streams and UTF-8 texts pass directly to the sketch untouched. To overcome the metric blindness of byte compressors on continuous numerical features and 1D signals, we adapt two lightweight encoders:
 
 \paragraph{Dual-Grid Multi-Resolution Quantile Byte Codec (Quantile Tile Coding).}
-Drawing on CMAC / tile coding \cite{albus1975cmac,sutton2018rl}, each numeric field $j$ fits a 64-knot empirical quantile CDF $u_j(v) \in [0, 1)$ on training data (inherently invariant to arbitrary monotonic skew and $10^6\times$ outliers). A scalar $v$ is emitted as two compact hierarchical prefixes separated at all orders $k \ge 1$ by distinct record markers (\texttt{0x1E} vs.\ \texttt{0x1F}) and disjoint coarse-byte prefixes (\texttt{0x80}--\texttt{0x85} vs.\ \texttt{0x88}--\texttt{0x8E}):
+Drawing on CMAC / tile coding \cite{albus1975cmac,sutton2018rl}, each numeric field $j \in \{0, \dots, P-1\}$ fits a 64-knot empirical quantile CDF $u_j(v) \in [0, 1)$ on training data (inherently invariant to arbitrary monotonic skew and $10^6\times$ outliers). A scalar $v$ is emitted as two compact hierarchical prefixes separated by distinct record markers (\texttt{0x1E} vs.\ \texttt{0x1F}) and disjoint coarse-byte prefixes (\texttt{0x80}--\texttt{0x85} vs.\ \texttt{0x88}--\texttt{0x8E}):
 \begin{align}
     \text{Grid A:}\;\; &[\texttt{0x1E},\; \bv{t}_{1,j},\; \texttt{0x80}+\lfloor 6 u \rfloor,\; \texttt{0x90}+\lfloor 18 u \rfloor,\; \texttt{0xB0}+\lfloor 64 u \rfloor], \nonumber \\
     \text{Grid B:}\;\; &[\texttt{0x1F},\; \bv{t}_{2,j},\; \texttt{0x88}+\lfloor 6 u + 0.5 \rfloor,\; \texttt{0xA4}+\lfloor 18 u + 0.5 \rfloor].
     \label{eq:dualgrid}
 \end{align}
-To avoid column-tag collisions on wide tables without diluting short tables with constant zero bytes, column tags $\bv{t}_{1,j}, \bv{t}_{2,j}$ use 1 printable byte (\texttt{0x20}--\texttt{0x7F}, 9 bytes/feature) when $P \le 96$ and automatically widen to 2 bytes ($96^2 = 9{,}216$ unique collision-free tags, 11 bytes/feature) whenever $P > 96$. (Although Grid~B medium bytes \texttt{0xA4}--\texttt{0xB6} overlap 7 values \texttt{0xB0}--\texttt{0xB6} with Grid~A fine bytes at order~0, all multi-byte contexts $k \ge 1$ are preceded by distinct markers and disjoint coarse/medium prefixes and never collide.)
+For $P \le 96$, column tags are single printable bytes $t_{1,j} = \texttt{0x20} + (j \bmod 96)$ and $t_{2,j} = \texttt{0x20} + ((7j + 13) \bmod 96)$ (9 bytes/feature). Because $6j + 13 \not\equiv 0 \pmod{96}$ has no integer solutions ($6$ is even while $13$ is odd), $t_{1,j} \neq t_{2,j}$ holds strictly for every $j$, preventing Grid~A/B collision even at order $k=1$. Whenever $P > 96$, tags automatically widen to 2-byte base-96 encodings of $j \bmod 96^2$ and $(7j+13) \bmod 96^2$ ($9{,}216$ unique collision-free tags, 11 bytes/feature); on wide tables at $K=4$, the leading marker \texttt{0x1E} falls outside the 4-byte context when predicting the fine byte, though disjoint coarse/medium byte namespaces (\texttt{0x80}--\texttt{0x85} vs.\ \texttt{0x88}--\texttt{0x8E}) continue to separate Grid~A and Grid~B.
 
 \begin{remark}[Tabular Semantics and Column-Order Sensitivity]
 On tabular arrays serialized via Eq.~\eqref{eq:dualgrid}, each feature occupies 9--11 bytes. With typical context order $K = 4$, byte contexts cover intra-feature coarse-to-fine hierarchies and at most the boundary of immediately adjacent column $j-1$, never reaching columns $j-2, j-3, \dots$. Consequently, on pure tabular data Dual-Grid EntroSketch behaves as a hashed lossy univariate / neighbor-pair quantile density model whose exact predictions depend on column ordering---explaining why it trails axis-aligned GBDTs on clean tables (Section~\ref{sec:exp}).
@@ -265,37 +268,38 @@ Grid~A places coarse cutpoints at $\{m/6 : m \in \mathbb{Z}\}$ and Grid~B at $\{
 \end{proof}
 
 \paragraph{Delta-Quantized Byte Coding for 1D Waveforms.}
-A continuous 1D signal $\bv{s} \in \R^L$ is robustly scaled via median/MAD to $\bv{z}$, differentiated twice ($\bv{d}_1 = \Delta \bv{z}$, $\bv{d}_2 = \Delta \bv{z}_1$, each MAD-scaled), quantized into 16 levels on disjoint byte ranges (\texttt{0x20}, \texttt{0x40}, \texttt{0x60}), and interleaved as $[q_{\mathrm{amp},t}, q_{d1,t}, q_{d2,t}]$. This allows local byte context transitions to encode amplitude, instantaneous frequency/slope, and curvature simultaneously.
+A continuous 1D signal $\bv{s} \in \R^L$ is robustly scaled via median/MAD to $\bv{z} = \clip((\bv{s} - \mathrm{med}(\bv{s}))/\hat{\sigma}_0, -3, 3)$, differentiated once ($\bv{d}_1 = \Delta \bv{z}$) and MAD-scaled to $\bv{z}_1 = \clip(\bv{d}_1 / \hat{\sigma}_1, -3, 3)$, differentiated a second time ($\bv{d}_2 = \Delta \bv{z}_1$) and MAD-scaled to $\bv{z}_2 = \clip(\bv{d}_2 / \hat{\sigma}_2, -3, 3)$, quantized into 16 levels on disjoint byte ranges (\texttt{0x20}, \texttt{0x40}, \texttt{0x60}), and interleaved as $[q_{\mathrm{amp},t}, q_{d1,t}, q_{d2,t}]$.
 
 % ----------------------------------------------------------------------------
 \subsection{Unsupervised Localized-Surprise Anomaly Detection}
 \label{sec:anomaly}
 
-Given only unlabeled normal records, \texttt{EntroSketchAnomalyDetector} fits a single background sketch $\mathcal{S}_{\mathrm{norm}}$. For any test sequence of length $L \ge 1$, define the adaptive-order byte surprise profile at every position $t \in \{0, \dots, L-1\}$ using the deepest available context $k(t) = \min(t, K)$:
+Given only unlabeled normal records, \texttt{EntroSketchAnomalyDetector} fits a single background sketch $\mathcal{S}_{\mathrm{norm}}$. For any empty input ($L = 0$), we return $A(\emptyset) = 8.0$. For $L \ge 1$, define the adaptive-order byte surprise profile $s_t$ at every position $t \in \{0, \dots, L-1\}$ using the deepest available context $k(t) = \min(t, K)$:
 \begin{equation}
-    b_t = -\log_2 P_{k(t)}\!\big(b_t \mid \ctx_{k(t)}(t)\big), \qquad t = 0, \dots, L-1.
+    s_t = -\log_2 P_{k(t)}\!\big(b_t \mid \ctx_{k(t)}(t)\big), \qquad t = 0, \dots, L-1.
+    \label{eq:surprise}
 \end{equation}
 With effective sliding window width $w_{\mathrm{eff}} = \min(w, L)$ (default $w = 16$ bytes), the hybrid anomaly score is
 \begin{equation}
-    A(x) = \frac{1}{2}\left(\frac{1}{L}\sum_{t=0}^{L-1} b_t\right) + \frac{1}{2}\max_{0 \le s \le L - w_{\mathrm{eff}}}\left(\frac{1}{w_{\mathrm{eff}}}\sum_{t=s}^{s+w_{\mathrm{eff}}-1} b_t\right)
+    A(x) = \frac{1}{2}\left(\frac{1}{L}\sum_{t=0}^{L-1} s_t\right) + \frac{1}{2}\max_{0 \le r \le L - w_{\mathrm{eff}}}\left(\frac{1}{w_{\mathrm{eff}}}\sum_{t=r}^{r+w_{\mathrm{eff}}-1} s_t\right)
     \label{eq:anomaly}
 \end{equation}
-(reducing cleanly to the global mean $\frac{1}{L}\sum_{t=0}^{L-1} b_t$ whenever $L \le w$). Global averaging captures wholesale distribution shifts, while the $w_{\mathrm{eff}}$-byte maximum window flags short localized payloads (e.g., 12-byte SQL/XSS/shellcode injections inside a 200-byte normal log) that would otherwise be diluted by the global mean. Note that taking $\max_s$ over $L - w + 1$ windows introduces an extreme-value length bias when normal streams span widely heterogeneous document lengths (Section~\ref{sec:limitations}).
+(reducing cleanly to the global mean $\frac{1}{L}\sum_{t=0}^{L-1} s_t$ whenever $L \le w$). Global averaging captures wholesale distribution shifts, while the $w_{\mathrm{eff}}$-byte maximum window flags short localized payloads (e.g., 12-byte SQL/XSS/shellcode injections inside a 200-byte normal log). Taking $\max_r$ over $L - w + 1$ windows introduces an extreme-value length bias when normal streams span widely heterogeneous document lengths (Section~\ref{sec:limitations}).
 
-Algorithm~\ref{alg:entrosketch} summarizes training, and Table~\ref{tab:complexity} contrasts complexity against \texttt{gzip+kNN}.
+Algorithm~\ref{alg:entrosketch} summarizes the memory-optimal training order, and Table~\ref{tab:complexity} contrasts complexity against \texttt{gzip+kNN}.
 
 \begin{algorithm}[t]
 \caption{\textsc{EntroSketch-Fit}$(X, Y, K, b)$}
 \label{alg:entrosketch}
 \begin{algorithmic}[1]
 \State Serialize $X$ to byte sequences $\{d_i\}_{i=1}^N$ (raw bytes/UTF-8, delta-bytes, or adaptive-tag Dual-Grid bytes)
-\State Initialize background sketch $\mathcal{S}_{\bg}$ and class sketches $\{\mathcal{S}_c\}_{c=1}^C$ with $M = 2^b$ slots per order $1 \dots K$
-\State Single-pass update $\mathcal{S}_{\bg}.\textsc{Update}(\{d_i\})$ and $\mathcal{S}_c.\textsc{Update}(\{d_i : y_i = c\})$ in $O(\sum_i |d_i|)$
-\State Run size-matched split-sample MDL test (Eq.~\eqref{eq:mdl_gain}) on disjoint equal-size halves ($m$ docs/class) $\to z_{\mathrm{MDL}}$
-\If{$z_{\mathrm{MDL}} \le \tau_{\mathrm{MDL}}$ or $\max_k \overline{\Delta H}_k \le 10^{-4}$}
-    \State Set $\text{signal\_detected} \gets \text{false}$ \Comment{Calibrated pure-noise guard: predict class priors}
+\State Run size-matched split-sample MDL test (Eq.~\eqref{eq:mdl_gain}) on temporary half-sketches $\{\tilde{\mathcal{S}}_c\}$ ($m$ docs/class); compute Welch--Satterthwaite $(z_k, \nu_k)$ and \textbf{immediately free} $\{\tilde{\mathcal{S}}_c\}$
+\State Allocate background sketch $\mathcal{S}_{\bg}$ and run single-pass $\mathcal{S}_{\bg}.\textsc{Update}(\{d_i\})$
+\If{no order $k$ satisfies $\overline{\Delta H}_k > 10^{-4}$ and $z_k > t_{1-\alpha_{\mathrm{ord}},\,\nu_k}$}
+    \State Set $\text{signal\_detected} \gets \text{false}$ \Comment{Skip full class sketches; predict class priors}
 \Else
-    \State Subsample up to $4000$ docs; compute exact per-table 2-hash LOO $\bpb_{\bg, k}^{\LOO}$ and $\bpb_{c, k}^{\LOO}$ (Eq.~\eqref{eq:doc_loo})
+    \State Allocate class sketches $\{\mathcal{S}_c\}_{c=1}^C$ and update each in a single $O(\sum_i |d_i|)$ pass
+    \State Subsample up to $4000$ docs; compute exact per-table 2-hash LOO $\bpb_{\bg, k}^{\LOO}, \bpb_{c, k}^{\LOO}$ (Eq.~\eqref{eq:doc_loo})
     \State Fit $L_2$-regularized logistic calibrator on LOO LLR features $\bpb_{\bg,k} - \bpb_{c,k}$ (Eq.~\eqref{eq:llr})
 \EndIf
 \State \Return $(\mathcal{S}_{\bg}, \{\mathcal{S}_c\}, \text{calibrator}, \text{priors})$
@@ -309,10 +313,10 @@ Algorithm~\ref{alg:entrosketch} summarizes training, and Table~\ref{tab:complexi
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
 \toprule
-\textbf{Method} & \textbf{Training Time} & \textbf{Inference Time ($N_{\mathrm{te}}$ docs)} & \textbf{Model Memory} \\
+\textbf{Method} & \textbf{Training Time} & \textbf{Inference Time ($N_{\mathrm{te}}$ docs)} & \textbf{Peak Model Memory} \\
 \midrule
 \texttt{gzip+kNN} (NCD) & $O(N \bar{L})$ & $O(N_{\mathrm{te}} \cdot N \cdot \bar{L})$ \;(quadratic in $N$) & $O(N \bar{L})$ \;(stores all raw docs) \\
-\textbf{EntroSketch (ours)} & $O(N \bar{L} K)$ \;(single-pass) & $O(N_{\mathrm{te}} \cdot C \cdot \bar{L} \cdot K)$ \;(independent of $N$) & $O(C K M)$ \;(independent of $N$) \\
+\textbf{EntroSketch (ours)} & $O(N \bar{L} K)$ \;(single-pass) & $O(N_{\mathrm{te}} \cdot C \cdot \bar{L} \cdot K)$ \;(independent of $N$) & $O((C{+}1) K M)$ \;(independent of $N$) \\
 \bottomrule
 \end{tabular}%
 }
@@ -323,100 +327,95 @@ Algorithm~\ref{alg:entrosketch} summarizes training, and Table~\ref{tab:complexi
 \label{sec:exp}
 % ============================================================================
 
-\paragraph{Experimental Environment and Reproducibility.}
-All experiments were executed locally on an AMD Ryzen~5 PRO 3500U (4 cores / 8 threads, 14\,GiB RAM, Linux) with Python~3.13.13, NumPy~2.5.3 (OpenBLAS), SciPy~1.18.1, and \texttt{scikit-learn}~1.9.1. We evaluate EntroSketch ($K=5$ for text/anomalies, $K=4$ for binary/signals/tabular, $b \in \{17, 18, 19\}$) against \texttt{gzip+kNN} ($k=5$, level~1), word \texttt{TFIDF(20k, 1--2g)} + \texttt{LogReg}, character \texttt{CharTFIDF(1--6g, 100k)} + \texttt{LinearSVC} and \texttt{ComplementNB}, \texttt{FFT+LogReg}, \texttt{RandomForest}, \texttt{HistGBDT}, \texttt{IsolationForest} \cite{liu2008iforest} (raw and feature-matched), \texttt{CharTFIDF} + \texttt{IsolationForest}, \texttt{Gzip} compression ratio, and ResoHD \cite{alfarisi2026resohd}. Every train/test split is strictly 75\%/25\% stratified prior to serialization and fitting. Standalone Python/NumPy code and reproduction scripts (\texttt{entrosketch.py}, \texttt{bench\_entrosketch.py}, \texttt{repro\_multiseed.py} in \texttt{code/}) are archived with the companion release.
+\paragraph{Experimental Environment and Unified Implementation.}
+All experiments were executed locally on an AMD Ryzen~5 PRO 3500U (4 cores / 8 threads, 14\,GiB RAM, Linux) with Python~3.13.13, NumPy~2.5.3 (OpenBLAS), SciPy~1.18.1, and \texttt{scikit-learn}~1.9.1. Crucially, \emph{every} EntroSketch result below---across both Python/NumPy and the standalone pure-Rust Rayon engine---runs the \textbf{exact same unified algorithm} described in Section~\ref{sec:method} (memory-optimal Split-Sample MDL with Welch--Satterthwaite Student-$t$, exact per-table 2-hash LOO, and adaptive 1/2-byte Dual-Grid tags). Baselines include \texttt{gzip+kNN} ($k=5$, level~1), offline \texttt{CharTFIDF(\allowbreak 1--6g, 100k)} + \texttt{LinearSVC} / \texttt{ComplementNB}, offline \texttt{WordTFIDF(\allowbreak 20k, 1--2g)} + \texttt{LogReg}, zero-vocabulary streaming \texttt{HashingVectorizer(\allowbreak char 1--6g, $2^{19}$)} + \texttt{SGDClassifier} / \texttt{ComplementNB}, \texttt{FFT+LogReg}, \texttt{RandomForest}, \texttt{HistGBDT}, exact dictionary-backed order-5 Markov perplexity, \texttt{CharTFIDF+\allowbreak OneClassSVM}, \texttt{IsolationForest} \cite{liu2008iforest} (raw and feature-matched), and ResoHD \cite{alfarisi2026resohd}. All train/test splits are strictly 75\%/25\% stratified prior to serialization and fitting. Standalone Python/NumPy code and reproduction scripts (\texttt{entrosketch.py}, \texttt{bench\_entrosketch.py}, \texttt{repro\_multiseed.py} in \texttt{code/}) are archived with the companion release.
 
-\subsection{Linear \texorpdfstring{$O(N)$}{O(N)} Scaling and Strong Text Baselines on 6-Class 20 Newsgroups}
+\subsection{Linear \texorpdfstring{$O(N)$}{O(N)} Scaling and Fair Text Baselines on 6-Class 20 Newsgroups}
 
-Table~\ref{tab:scaling} evaluates raw emails from a fixed 6-class subset of 20 Newsgroups (\texttt{comp.graphics}, \texttt{rec.sport.baseball}, \texttt{sci.med}, \texttt{sci.space}, \texttt{soc.religion.christian}, \texttt{talk.politics.guns}; $N=5{,}851$ total; headers, footers, and quotes stripped; zero tokenizer, pure raw UTF-8 bytes) across four strictly 75\%/25\% stratified scales $N \in \{300, 600, 1600, 5851\}$. (We use 6 classes rather than all 20 both to keep $O(N^2)$ \texttt{gzip+kNN} scaling sweeps tractable and to keep RAM at 280\,MiB rather than 840\,MiB at $b=19$.)
+Table~\ref{tab:scaling} evaluates raw emails from a fixed 6-class subset of 20 Newsgroups (\texttt{comp.\allowbreak graphics}, \texttt{rec.\allowbreak sport.\allowbreak baseball}, \texttt{sci.\allowbreak med}, \texttt{sci.\allowbreak space}, \texttt{soc.\allowbreak religion.\allowbreak christian}, \texttt{talk.\allowbreak politics.\allowbreak guns}; $N=5{,}851$ total; headers, footers, and quotes stripped; zero tokenizer, pure raw UTF-8 bytes) across four strictly 75\%/25\% stratified scales $N \in \{300, 600, 1600, 5851\}$. (We use 6 classes rather than all 20 both to keep $O(N^2)$ \texttt{gzip+kNN} scaling sweeps tractable and to keep RAM at 280\,MiB rather than 840\,MiB at $b=19$.)
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{Fair Accuracy \& Runtime Comparison:} On the full 5,851-document corpus, EntroSketch achieves \textbf{87.97\%} (Python; 87.83\% Rust) directly from raw UTF-8 bytes, beating \texttt{WordTFIDF(20k)+LogReg} (86.12\%, fit 7.81--10.20\,s due to multinomial L-BFGS convergence on 20k features, pred 0.43\,s), \texttt{CharTFIDF(1--6g, 100k)+ComplementNB} (84.76\%, fit 35.21\,s), \texttt{TFIDF+SVD+HistGBDT} (82.02\%), \texttt{TFIDF+RF} (79.70\%), and ResoHD \cite{alfarisi2026resohd} (77.58\% with wide IDF sparse hash channel; 74.2\% without). However, the offline character-level discriminative baseline \texttt{CharTFIDF(1--6g, 100k)+LinearSVC} reaches \textbf{89.27\%} ($+1.30\%$ higher than EntroSketch), at the cost of requiring a batch vocabulary pass and $4.8\times$ slower fitting (34.19\,s vs.\ 7.15\,s for Rust EntroSketch; pred 8.96\,s vs.\ 1.14\,s).
-    \item \textbf{Empirical Scaling vs.\ \texttt{gzip+kNN}:} At $N=300$ (225/75), EntroSketch scores \textbf{68.00\%} vs.\ \texttt{gzip+kNN}'s 41.33\%. Growing $N$ by $2.67\times$ from 600 to 1,600 increases \texttt{gzip+kNN} runtime by $\mathbf{6.75\times}$ ($3.52\text{\,s} \to 23.76\text{\,s}$, matching $2.67^2 \approx 7.1\times$), whereas vectorized EntroSketch scales by exactly $\mathbf{2.67\times}$ ($3.78\text{\,s} \to 10.09\text{\,s}$). (Adding exact per-table 2-hash LOO and split-sample MDL in pure Python doubles Python full-corpus fit to 66.00\,s while preserving identical 87.97\% accuracy; compiled Rust fits in 7.15\,s.)
+    \item \textbf{Fair Accuracy \& Separated Vectorize/Fit Runtime Comparison:} On the full 5,851-document corpus, unified EntroSketch reaches \textbf{87.97\%} in \emph{both} Python (43.84\,s fit / 6.88\,s pred) and Rust (13.28\,s fit / 1.21\,s pred; 5-seed mean \textbf{87.87\% $\pm$ 0.49\%}). EntroSketch outperforms both zero-vocabulary streaming baselines---\texttt{HashingVectorizer(char 1--6g, $2^{19}$, signed)+SGD(200)} at 85.03\% (25.97\,s vec + 17.16\,s fit; 9.18\,s test) and \texttt{HashingVectorizer(raw counts)+ComplementNB} at 84.76\% (9.73\,s vec + 0.39\,s fit; 3.47\,s test)---as well as \texttt{WordTFIDF(20k, 1--2g)+LogReg} (86.88\%, 2.31\,s vec + 3.97\,s fit = 6.28\,s total, faster to train than Rust EntroSketch's 13.28\,s), \texttt{CharTFIDF+ComplementNB} (87.29\%, 20.86\,s vec + 0.13\,s fit), and ResoHD \cite{alfarisi2026resohd} (77.58\% with 512-dim IDF hash channel; 74.2\% base). Offline \texttt{CharTFIDF(1--6g, 100k)+LinearSVC} achieves the highest accuracy at \textbf{89.27\%} ($+1.30\%$ above EntroSketch); note that 20.86\,s of its 25.92\,s training cost is pure-Python \texttt{scikit-learn} character $n$-gram slicing while \texttt{LinearSVC} itself fits in 5.06\,s (pred 0.04\,s after 5.08\,s vectorization).
+    \item \textbf{Empirical Scaling vs.\ \texttt{gzip+kNN}:} Across $N = 300 \to 600 \to 1600$, \texttt{gzip+kNN} total runtime explodes by $\mathbf{11.9\times}$ ($2.39\text{\,s} \to 9.18\text{\,s} \to 28.42\text{\,s}$) with accuracy 41.33\%--49.50\%, whereas Rust EntroSketch total runtime grows gently by $\mathbf{3.17\times}$ ($1.15\text{\,s} \to 1.73\text{\,s} \to 3.64\text{\,s}$, amortizing fixed $b=18$ table initialization) while climbing from 68.00\% to 82.50\% (and 87.97\% at $N=5{,}851$).
 \end{itemize}
 
 \begin{table}[t]
 \centering
-\caption{Scaling showdown and strong character/word baselines on real 6-class 20 Newsgroups raw emails (strictly 75\%/25\% stratified splits; stripped of headers/footers/quotes). EntroSketch ingests raw UTF-8 bytes with zero tokenizer.}
+\caption{Unified scaling showdown and fair streaming/offline baselines on 6-class 20 Newsgroups raw emails (strictly 75\%/25\% stratified splits). All EntroSketch rows run the exact unified algorithm of Section~\ref{sec:method}.}
 \label{tab:scaling}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}rrrrrr@{}}
+\begin{tabular}{@{}rrrrrrr@{}}
 \toprule
-\textbf{Dataset Size ($N_{\mathrm{tr}}/N_{\mathrm{te}}$)} & \textbf{\texttt{gzip+kNN} Acc} & \textbf{\texttt{gzip+kNN} Time} & \textbf{EntroSketch Acc} & \textbf{EntroSketch Time} & \textbf{MDL $z$-score} \\
+\textbf{Size ($N_{\mathrm{tr}}/N_{\mathrm{te}}$)} & \textbf{\texttt{gzip+kNN}} & \textbf{Py Acc} & \textbf{Py Fit / Pred} & \textbf{Rust Acc} & \textbf{Rust Fit / Pred} & \textbf{MDL $z$} \\
 \midrule
-300 (225 / 75) & 41.33\% & 1.58\,s & \textbf{68.00\%} & 7.48\,s$^\dagger$ & $z = 12.9$ \\
-600 (450 / 150) & 40.7\% & 3.52\,s & \textbf{76.7\%} & 3.78\,s & $z = 22.4$ \\
-1,600 (1200 / 400) & 50.5\% & 23.76\,s & \textbf{84.5\%} & \textbf{10.09\,s} & $z = 38.6$ \\
-5,851 (4388 / 1463) & --- & $>5$\,min (est.\ $O(N^2)$) & \textbf{87.97\%} (87.83\% Rust) & 34.01\,s (7.15\,s Rust)$^\dagger$ & $z = 78.5$ \\
+300 (225 / 75), $b{=}18$ & 41.33\% (2.39\,s) & \textbf{68.00\%} & 4.50\,s / 0.75\,s & \textbf{68.00\%} & 1.07\,s / 0.08\,s & 5.6 \\
+600 (450 / 150), $b{=}18$ & 37.33\% (9.18\,s) & \textbf{67.33\%} & 9.14\,s / 0.72\,s & \textbf{67.33\%} & 1.58\,s / 0.15\,s & 14.3 \\
+1,600 (1200 / 400), $b{=}18$ & 49.50\% (28.42\,s) & \textbf{82.50\%} & 12.95\,s / 1.83\,s & \textbf{82.50\%} & 3.33\,s / 0.31\,s & 24.2 \\
+5,851 (4388 / 1463), $b{=}19$ & $>5$\,min ($O(N^2)$) & \textbf{87.97\%} & 43.84\,s / 6.88\,s & \textbf{87.97\%} & 13.28\,s / 1.21\,s & 55.6 \\
 \midrule
-\multicolumn{6}{@{}c@{}}{\emph{Full-corpus baselines:} \textbf{\texttt{CharTFIDF(1--6g)+LinearSVC} 89.27\%} (34.2\,s) \textbar\ \texttt{WordTFIDF+LogReg} 86.12\% (7.8--10.2\,s) \textbar\ \texttt{CharTFIDF+CompNB} 84.76\% (35.2\,s)} \\
-\multicolumn{6}{@{}c@{}}{\emph{Additional references:} \texttt{TFIDF+SVD+HGBDT} 82.02\% \textbar\ \texttt{TFIDF+RF} 79.70\% \textbar\ \texttt{ResoHD} \cite{alfarisi2026resohd} 77.58\% (74.2\% base)} \\
+\multicolumn{7}{@{}l@{}}{\scriptsize Offline full-corpus (vec + fit): \texttt{CharTFIDF+LinearSVC} 89.27\% (20.86+5.06\,s) \textbar\ \texttt{CharTFIDF+CompNB} 87.29\% (20.86+0.13\,s) \textbar\ \texttt{WordTFIDF+LogReg} 86.88\% (2.31+3.97\,s)} \\
+\multicolumn{7}{@{}l@{}}{\scriptsize Streaming zero-vocab (vec + fit): \texttt{HashVec(char)+SGD} 85.03\% (25.97+17.16\,s) \textbar\ \texttt{HashVec(char)+CompNB} 84.76\% (9.73+0.39\,s) \textbar\ \texttt{ResoHD} 77.58\%} \\
 \bottomrule
-\multicolumn{6}{@{}l@{}}{\scriptsize $^\dagger$Exact 2-hash per-table LOO + split-sample MDL in pure Python takes 7.48\,s ($N=300$) and 66.00\,s ($N=5851$) at identical 87.97\% accuracy.}
 \end{tabular}%
 }
 \end{table}
 
 \subsection{Cross-Domain Classification, Anomaly Detection, and Imbalanced Noise Verification}
 
-Table~\ref{tab:domains} summarizes all remaining benchmarks with full apples-to-apples baselines:
+Table~\ref{tab:domains} summarizes all remaining benchmarks with fair baselines and 5-seed real-dataset runs:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{Binary Protocols \& 1D Waveforms:} On 2,400 synthetic 4-class binary packets ($K=4, b=17$), EntroSketch scores \textbf{99.83\%} in 0.75\,s Python / 0.37\,s Rust (vs.\ \texttt{gzip+kNN} 62.0\% on a 550-packet slice). On 2,000 noisy 1D continuous waveforms ($K=4, b=17$), delta-quantized EntroSketch achieves \textbf{95.80\%}, beating Random Forest (92.80\%), closely matching \texttt{FFT+LogReg} (96.00\%, 1.01\,s), and trailing \texttt{HistGBDT} (98.40\%).
-    \item \textbf{Dual-Grid Numeric Ablation vs.\ Tabular GBDTs:} Replacing naive ASCII with Dual-Grid Quantile bytes boosts \textbf{MagicTelescope} by \textbf{+9.49\%} ($73.71\% \to 83.20\%$, AUC 0.8971) and \textbf{Spambase} by \textbf{+2.34\%} ($89.23\% \to 91.57\%$, AUC 0.9718). Transparently, however, EntroSketch trails \texttt{HistGBDT} across all three tabular datasets (Spambase 95.66\%, MagicTelescope 88.35\%, Adult 86.56\%), consistent with Remark~1. On Adult raw dicts, naive ASCII (85.31\%) slightly edges Dual-Grid (84.03\%--84.13\%) because integer fields (\texttt{education-num}) already encode crisp discrete states in ASCII.
-    \item \textbf{Unsupervised Anomaly Detection (Fair Baselines):} Trained solely on normal logs, EntroSketch reaches \textbf{1.0000 ROC-AUC} detecting 12--20 byte SQLi/XSS/shellcode injections (1.08 vs.\ 13.10\,bpb in 78\,ms Rust), whereas \texttt{CharTFIDF(2--5g)+IsolationForest} collapses to 0.4291 and raw \texttt{Gzip} bytes/length scores 0.3746 (because short injections are diluted across 130-byte JSON logs). On 1D signal glitches/shape anomalies, EntroSketch reaches \textbf{0.9990 ROC-AUC}, outperforming both raw 128-point \texttt{IsolationForest} (0.9291) and feature-matched \texttt{IsolationForest(amp+d1+d2)} (0.9680, \textbf{+0.031 AUC}).
-    \item \textbf{30-Trial Imbalanced Pure-Noise Verification \& XOR Boundary:} Testing Theorem~\ref{prop:mdl} across 10 independent seeds in three pure-noise regimes ($N=2000$ each, $K=5, b=16, \tau_{\mathrm{MDL}}=3.1$) yields \textbf{0/10 false positives} on 90/10 imbalanced structured text ($\max z = +1.66$), \textbf{0/10 false positives} on 95/5 imbalanced structured text ($\max z = +2.05$), and \textbf{0/10 false positives} on 50/50 random bytes ($\max z = +1.99$), while retaining strong power on real 76/24 imbalanced Adult Census ($z = 37.0$, acc 84.13\%). Conversely, on long-range binary signature XOR (\texttt{0xDEADBE} at byte 5 $\oplus$ \texttt{0xCAFE01} at byte 45), sequential EntroSketch honestly reports 50.6\% ($\text{signal\_detected} = \text{false}$), confirming its local-context boundary.
+    \item \textbf{Binary Protocols \& 1D Waveforms:} On 2,400 synthetic 4-class binary packets ($K=4, b=17$), unified EntroSketch scores \textbf{99.83\%} in 0.47\,s Rust (vs.\ \texttt{gzip+kNN} 62.0\% on a 550-packet slice). On 2,000 noisy 1D waveforms ($K=4, b=17$), delta-quantized EntroSketch achieves \textbf{96.00\%} (both Python and Rust), beating Random Forest (92.80\%), tying \texttt{FFT+LogReg} (96.00\%, 1.01\,s), and trailing \texttt{HistGBDT} (98.40\%).
+    \item \textbf{Dual-Grid Numeric Ablation vs.\ Tabular GBDTs:} Replacing naive ASCII with Dual-Grid Quantile bytes boosts \textbf{MagicTelescope} by \textbf{+9.49\%} ($73.71\% \to 83.20\%$, 5-seed \textbf{83.59\% $\pm$ 0.35\%}) and \textbf{Spambase} by \textbf{+2.34\%} ($89.23\% \to 91.57\%$, 5-seed \textbf{92.22\% $\pm$ 1.06\%}). On Adult raw dicts, Dual-Grid achieves 84.13\% (5-seed \textbf{84.22\% $\pm$ 0.34\%}), slightly below naive ASCII (85.31\%). Consistent with Remark~1, EntroSketch trails \texttt{HistGBDT} across all three tabular datasets (Spambase 95.66\%, MagicTelescope 88.35\%, Adult 86.56\%).
+    \item \textbf{Unsupervised Anomaly Detection (Fair Baselines):} On HTTP/JSON log injections, EntroSketch achieves \textbf{1.0000 ROC-AUC} (0.20\,s total in Rust), matching an unbounded exact-dictionary order-5 byte Markov perplexity baseline (1.0000 AUC, 0.66\,s Python, 20,948 dictionary entries growing with $N$) and substantially outperforming \texttt{CharTFIDF(2--5g)+OneClassSVM} (0.8887 AUC, 2.75\,s). (Note that raw \texttt{Gzip} compressed byte length trivially achieves 1.0000 only because injected logs are 12--20 bytes longer, whereas length-normalized \texttt{Gzip} ratio drops to 0.3746.) On 1D signal glitches/shape anomalies, EntroSketch achieves \textbf{0.9990 ROC-AUC}, outperforming both raw 128-point \texttt{IsolationForest} (0.9291) and feature-matched \texttt{IsolationForest(amp+d1+d2)} (0.9680, \textbf{+0.031 AUC}).
+    \item \textbf{50-Trial Pure-Noise (Including Small-$m{=}5$) \& Extreme-Imbalance Power:} Testing Theorem~\ref{prop:mdl} on the unified Rust engine ($K=5, b=16, \tau_{\mathrm{MDL}}=3.1$) yields \textbf{0/20 false positives} at tiny $m=5$ ($n_{\min}=10$, 99/1 pure-noise structured text, $N=1000$, $\max z = +2.87$), \textbf{1/10 FP} on 90/10 text ($N=2000$, $\max z = +3.47$), \textbf{0/10 FP} on 95/5 text ($N=2000$, $\max z = +1.64$), and \textbf{0/10 FP} on 50/50 random bytes ($N=2000$, $\max z = +1.81$)---totaling \textbf{1/50 FP (2.0\%)}, reflecting genuine calibrated finite-sample Type I error. On extreme-imbalance binary protocol signals ($N=2000$), EntroSketch detects \textbf{5/5} at 99/1 ($n_{\min}=20, m=10$, $z \in [16.4, 21.1]$) and \textbf{5/5} at 99.5/0.5 ($n_{\min}=10, m=5$, $z \in [8.8, 14.6]$), while Adult (76/24) registers $z = 37.0$. Conversely, on long-range binary signature XOR (\texttt{0xDEADBE} at byte 5 $\oplus$ \texttt{0xCAFE01} at byte 45), EntroSketch honestly reports 50.6\%.
 \end{itemize}
 
 \begin{table}[t]
 \centering
-\caption{Cross-domain classification, Dual-Grid numeric ablation (with \texttt{HistGBDT} tabular reference), fair unsupervised anomaly detection, 30-trial imbalanced pure-noise check, and theoretical boundary tests (\texttt{seed=42}).}
+\caption{Cross-domain classification, Dual-Grid ablation (with \texttt{HistGBDT} and 5-seed unified Rust means), fair anomaly detection, 50-trial pure-noise verification, and theoretical boundary tests.}
 \label{tab:domains}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
 \toprule
-\textbf{Benchmark} & \textbf{Baselines} & \textbf{EntroSketch} & \textbf{Key Finding} \\
+\textbf{Benchmark} & \textbf{Baselines} & \textbf{EntroSketch (Unified)} & \textbf{5-Seed Mean / Finding} \\
 \midrule
-Raw Binary Protocols (4 cls, $N=2400$) & \texttt{gzip+kNN} (550): 62.0\% & \textbf{99.83\%} (0.37\,s Rust) & $+37.8\%$ acc, $O(N)$ \\
-1D Waveforms (4 cls, $N=2000, L=128$) & RF: 92.8\% \textbar\ FFT+LR: 96.0\% \textbar\ \textbf{HGBDT: 98.4\%} & 95.80\% (delta-bytes) & Beats RF; trails HGBDT \\
-Tabular: Spambase ($N=4.6\mathrm{k}, P=57$) & ASCII: 89.23\% \textbar\ \textbf{HGBDT: 95.66\%} & Dual-Grid: 91.57\% & $+2.34\%$ vs ASCII; $-4.1\%$ vs GBDT \\
-Tabular: MagicTelescope ($N=19\mathrm{k}$) & ASCII: 73.71\% \textbar\ \textbf{HGBDT: 88.35\%} & Dual-Grid: 83.20\% & $+9.49\%$ vs ASCII; $-5.2\%$ vs GBDT \\
-Tabular: Adult Raw Dicts ($N=15\mathrm{k}$) & ASCII: 85.31\% \textbar\ \textbf{HGBDT*: 86.56\%} & Dual-Grid: 84.13\% & ASCII edges exact ints \\
+Raw Binary Protocols (4 cls, $N=2400$) & \texttt{gzip+kNN} (550): 62.0\% & \textbf{99.83\%} (0.47\,s Rust) & \textbf{99.90\% $\pm$ 0.08\%} \\
+1D Waveforms (4 cls, $N=2000, L=128$) & RF: 92.8\% \textbar\ FFT+LR: 96.0\% \textbar\ \textbf{HGBDT: 98.4\%} & 96.00\% (delta-bytes) & \textbf{97.20\% $\pm$ 0.95\%} \\
+Tabular: Spambase ($N=4.6\mathrm{k}, P=57$) & ASCII: 89.23\% \textbar\ \textbf{HGBDT: 95.66\%} & Dual-Grid: 91.57\% & 92.22\% $\pm$ 1.06\% \\
+Tabular: MagicTelescope ($N=19\mathrm{k}$) & ASCII: 73.71\% \textbar\ \textbf{HGBDT: 88.35\%} & Dual-Grid: 83.20\% & 83.59\% $\pm$ 0.35\% \\
+Tabular: Adult Raw Dicts ($N=15\mathrm{k}$) & ASCII: 85.31\% \textbar\ \textbf{HGBDT*: 86.56\%} & Dual-Grid: 84.13\% & 84.22\% $\pm$ 0.34\% \\
 \midrule
-Anomaly: HTTP/JSON Injections (AUC) & CharTFIDF+IF: 0.4291 \textbar\ Gzip: 0.3746 & \textbf{1.0000} (0.08\,s Rust) & Localized window wins \\
-Anomaly: 1D Signal Glitches (AUC) & IF(raw): 0.9291 \textbar\ IF(amp+d1+d2): 0.9680 & \textbf{0.9990} (0.99\,s) & $+0.031$ apples-to-apples AUC \\
+Anomaly: HTTP/JSON Injections (AUC) & ExactMarkov-5: 1.0000 \textbar\ OneClassSVM: 0.8887 & \textbf{1.0000} (0.20\,s Rust) & \textbf{1.0000 $\pm$ 0.0000} \\
+Anomaly: 1D Signal Glitches (AUC) & IF(raw): 0.9291 \textbar\ IF(amp+d1+d2): 0.9680 & \textbf{0.9990} (0.99\,s) & $+0.031$ matched AUC \\
 \midrule
-Pure Noise (30 trials: 90/10, 95/5, 50/50) & Nominal FWER $\le 0.006$ & \textbf{0/30 FP} ($\max z \le 2.05$) & Imbalance-proof (Adult $z{=}37.0$) \\
+Pure Noise (50 trials incl.\ $m{=}5$ 99/1) & Nominal FWER $\le 0.006$ & \textbf{1/50 FP} (0/20 at $m{=}5$) & 5/5 power at 99.5/0.5 \\
 Honesty Test: Byte 5 $\oplus$ Byte 45 XOR & ResoHD \cite{alfarisi2026resohd}: \textbf{100.0\%} & 50.6\% (seq-only limit) & Local-context boundary \\
 \bottomrule
 \end{tabular}%
 }
 \end{table}
 
-\subsection{Standalone Native Rust Benchmarks \& Multi-Seed Verification}
+\subsection{Unified Python vs.\ Native Rust Benchmarks \& Multi-Seed Verification}
 
-To eliminate Python/NumPy hashing overhead and validate compiled runtime viability, we benchmarked a standalone pure-Rust implementation of EntroSketch (Rayon per-document parallelism, pure-Rust $L_2$ logistic calibrator, and compact binary model persistence). Because per-document LOO count subtraction is thread-local per document in Rust, scoring parallelizes cleanly across CPU cores without sentinel buffer allocation.
-
-Table~\ref{tab:rust_entro} compares canonical generators, datasets, and matched $(K, b)$ parameters between Python and native Rust on the same Ryzen~5 PRO 3500U CPU:
+Table~\ref{tab:rust_entro} compares the \emph{exact same unified algorithm} (Section~\ref{sec:method}) between Python/NumPy and standalone pure Rust (Rayon parallel class-sketch construction and per-document LOO scoring) on the Ryzen~5 PRO 3500U:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{Near-Identical Parity with 1.8$\times$--11.8$\times$ Speedup:} Across four canonical tasks with matched $(K, b)$, Rust matches Python metrics to 4 decimal places (Binary 99.83\%, 1D Waveforms 95.80\%, Spambase 91.57\% / AUC 0.9718, HTTP/JSON Anomaly 1.0000), while on 6-class 20 Newsgroups Rust achieves \textbf{87.83\%} vs.\ Python's \textbf{87.97\%} (differing on 2 of 1,463 test documents due to distinct $L_2$ logistic calibrator solvers). Training runs \textbf{1.8$\times$--5.6$\times$ faster} and inference/scoring \textbf{5.6$\times$--11.8$\times$ faster}.
-    \item \textbf{Streaming Speed vs.\ Offline Text Baselines:} On 6-class 20 Newsgroups ($K=5, b=19$, 4.26\,MiB raw UTF-8 train), Rust EntroSketch trains in \textbf{7.15\,s} and infers in \textbf{1.14\,s} ($4.8\times$ faster training and $7.8\times$ faster inference than \texttt{CharTFIDF+LinearSVC}, and faster than \texttt{WordTFIDF+LogReg} at 7.81--10.20\,s).
-    \item \textbf{Microsecond Anomaly Scoring \& Fast Binary I/O:} Unsupervised HTTP/JSON injection detection ($K=5, b=17, w=16$) trains on 2,000 normal logs in \textbf{71\,ms} and scores 800 test logs in \textbf{6.9\,ms} ($\sim 8.6\,\mu\text{s}$/log, \textbf{9.1$\times$} faster than NumPy) with \textbf{1.0000 ROC-AUC}. Compact binary sketch serialization loads in 4.5\,ms (5.0\,MiB at $K=5, b=16$; 10.0\,MiB at $b=17$).
-    \item \textbf{Multi-Seed Statistical Verification (\texttt{code/repro\_multiseed.py}, 5 Seeds \texttt{0..4}):} Across 5 independent random seeds on the updated Python reference engine, EntroSketch achieves \textbf{99.90\% $\pm$ 0.08\%} on raw binary protocols ($K=4, b=17$), \textbf{97.20\% $\pm$ 0.95\%} on noisy 1D waveforms ($K=4, b=17$), \textbf{1.0000 $\pm$ 0.0000} ROC-AUC on HTTP/JSON anomalies ($K=5, b=17$), \textbf{5/5 rejections} on balanced 50/50 random bytes ($z \in [-0.74, +1.16]$), and \textbf{5/5 rejections} on 90/10 imbalanced structured noise text ($z \in [+0.09, +1.46]$). (Real-world corpora in Tables~\ref{tab:scaling}--\ref{tab:domains} use fixed stratified splits.)
+    \item \textbf{Exact 4-Decimal Parity Across All 5 Tasks with 2.4$\times$--8.8$\times$ Speedup:} With both implementations running identical per-table 2-hash LOO and memory-optimal Split-Sample MDL, Rust matches Python to 4 decimal places on \emph{every} benchmark---including 20 Newsgroups (87.97\% / 87.97\%) and 1D Waveforms (96.00\% / 96.00\%)---while accelerating training by \textbf{2.4$\times$--4.7$\times$} and inference/anomaly scoring by \textbf{5.1$\times$--8.8$\times$} (scoring 800 HTTP/JSON logs in \textbf{12.1\,ms}, $\sim 15.1\,\mu\text{s}$/log).
+    \item \textbf{Multi-Seed Statistical Verification (\texttt{code/repro\_multiseed.py}, 5 Seeds \texttt{0..4}):} On the Python reference script: \textbf{99.90\% $\pm$ 0.08\%} on raw binary protocols ($K=4, b=17$), \textbf{97.20\% $\pm$ 0.95\%} on 1D waveforms ($K=4, b=17$), \textbf{1.0000 $\pm$ 0.0000} ROC-AUC on HTTP/JSON anomalies ($K=5, b=17$), \textbf{5/5 rejections} on balanced 50/50 random bytes ($N=1000 \times 64$\,B, $z \in [-0.74, +1.16]$), and \textbf{5/5 rejections} on 90/10 imbalanced structured noise text ($N=2000$, $z \in [+0.09, +1.46]$). On Rust across 5 seeds (\texttt{0..4}), real-world accuracies are \textbf{87.87\% $\pm$ 0.49\%} (20 Newsgroups), \textbf{92.22\% $\pm$ 1.06\%} (Spambase), \textbf{83.59\% $\pm$ 0.35\%} (MagicTelescope), and \textbf{84.22\% $\pm$ 0.34\%} (Adult dicts).
 \end{itemize}
 
 \begin{table}[t]
 \centering
-\caption{Canonical CPU benchmarks (Ryzen 5 PRO 3500U) comparing Python NumPy vs.\ standalone Native Rust with identical generators and $(K, b)$ parameters.}
+\caption{Apples-to-apples CPU benchmarks (Ryzen 5 PRO 3500U) comparing unified Python/NumPy vs.\ standalone Native Rust running the exact same Section~\ref{sec:method} algorithm.}
 \label{tab:rust_entro}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llrrrrrr@{}}
 \toprule
 \textbf{Canonical Benchmark} & \textbf{Params} & \textbf{Py / Rust Metric} & \textbf{Py Fit} & \textbf{Rust Fit} & \textbf{Py Pred} & \textbf{Rust Pred} & \textbf{Speedup (Fit / Pred)} \\
 \midrule
-Raw Binary Protocols (4 cls, $N=2.4\mathrm{k}$) & $K{=}4, b{=}17$ & \textbf{99.83\% / 99.83\%} & 0.609\,s & \textbf{0.345\,s} & 142.9\,ms & \textbf{20.4\,ms} & \textbf{1.8$\times$ / 7.0$\times$} \\
-Real 20 Newsgroups UTF-8 (6 cls, $N=5.85\mathrm{k}$) & $K{=}5, b{=}19$ & 87.97\% / 87.83\% & 34.260\,s & \textbf{7.153\,s} & 6.441\,s & \textbf{1.143\,s} & \textbf{4.8$\times$ / 5.6$\times$} \\
-1D Waveforms Delta-Bytes (4 cls, $N=2\mathrm{k}$) & $K{=}4, b{=}17$ & \textbf{95.80\% / 95.80\%} & 2.632\,s & \textbf{0.494\,s} & 428.5\,ms & \textbf{61.4\,ms} & \textbf{5.3$\times$ / 7.0$\times$} \\
-Real Spambase Dual-Grid ($N=4.6\mathrm{k}, P=57$) & $K{=}4, b{=}18$ & \textbf{91.57\% / 91.57\%} & 6.157\,s & \textbf{1.289\,s} & 891.9\,ms & \textbf{75.3\,ms} & \textbf{4.8$\times$ / 11.8$\times$} \\
-HTTP/JSON Anomaly (2k norm, 800 test) & $K{=}5, b{=}17$ & \textbf{1.0000 / 1.0000} & 0.396\,s & \textbf{0.071\,s} & 62.8\,ms & \textbf{6.9\,ms} & \textbf{5.6$\times$ / 9.1$\times$} \\
+Raw Binary Protocols (4 cls, $N=2.4\mathrm{k}$) & $K{=}4, b{=}17$ & \textbf{99.83\% / 99.83\%} & 1.066\,s & \textbf{0.440\,s} & 145.2\,ms & \textbf{28.7\,ms} & \textbf{2.4$\times$ / 5.1$\times$} \\
+Real 20 Newsgroups UTF-8 (6 cls, $N=5.85\mathrm{k}$) & $K{=}5, b{=}19$ & \textbf{87.97\% / 87.97\%} & 43.840\,s & \textbf{13.280\,s} & 6.880\,s & \textbf{1.210\,s} & \textbf{3.3$\times$ / 5.7$\times$} \\
+1D Waveforms Delta-Bytes (4 cls, $N=2\mathrm{k}$) & $K{=}4, b{=}17$ & \textbf{96.00\% / 96.00\%} & 4.280\,s & \textbf{0.905\,s} & 474.5\,ms & \textbf{73.5\,ms} & \textbf{4.7$\times$ / 6.5$\times$} \\
+Real Spambase Dual-Grid ($N=4.6\mathrm{k}, P=57$) & $K{=}4, b{=}18$ & \textbf{91.57\% / 91.57\%} & 9.673\,s & \textbf{2.577\,s} & 1060.9\,ms & \textbf{120.7\,ms} & \textbf{3.8$\times$ / 8.8$\times$} \\
+HTTP/JSON Anomaly (2k norm, 800 test) & $K{=}5, b{=}17$ & \textbf{1.0000 / 1.0000} & 0.734\,s & \textbf{0.184\,s} & 98.6\,ms & \textbf{12.1\,ms} & \textbf{4.0$\times$ / 8.2$\times$} \\
 \bottomrule
 \end{tabular}%
 }
@@ -428,17 +427,17 @@ HTTP/JSON Anomaly (2k norm, 800 test) & $K{=}5, b{=}17$ & \textbf{1.0000 / 1.000
 % ============================================================================
 
 \begin{remark}[Structural Complementarity with Holographic Interaction Learners]
-Our experiments highlight an exact duality: \textbf{EntroSketch} excels on local sequential structure, tokenizer-free streaming text (87.8--88.0\%), binary protocols (99.8--99.9\%), and localized unsupervised anomaly detection (1.000/0.999 AUC), whereas global holographic interaction models such as our companion \textbf{ResoHD} \cite{alfarisi2026resohd} excel on long-range cross-field parity (97.9--100.0\%), continuous regression, and schema-free nested objects with dozens of distractor fields. Combining both as complementary primitives is a compelling direction for future work.
+Our experiments highlight an exact duality: \textbf{EntroSketch} excels on local sequential structure, tokenizer-free streaming text (87.9\% 5-seed), binary protocols (99.9\% 5-seed), and localized unsupervised anomaly detection (1.000/0.999 AUC), whereas global holographic interaction models such as our companion \textbf{ResoHD} \cite{alfarisi2026resohd} excel on long-range cross-field parity (97.9--100.0\%), continuous regression, and schema-free nested objects with dozens of distractor fields.
 \end{remark}
 
-Five honest algorithmic limitations remain: (1) blindness to non-local long-range XOR interactions separated by more than $K$ bytes; (2) tabular Dual-Grid coding ($K=4$) behaves as a hashed univariate/neighbor-pair model sensitive to column order and trails GBDTs on clean tables by 1.3--5.2\%; (3) RAM and inference latency scale linearly with class count $C$ ($40(C+1)$\,MiB at $K=5, b=19$, i.e., 280\,MiB for 6 classes and 840\,MiB for 20 classes vs.\ $< 1\text{\,MiB}$ for sparse TF-IDF linear models), requiring shared or hierarchical sketches when $C$ is large; (4) taking $\max_s$ over $L - w_{\mathrm{eff}} + 1$ sliding windows in Eq.~\eqref{eq:anomaly} introduces a systematic extreme-value length bias when normal documents have highly heterogeneous lengths $L$, motivating length-normalized extreme-value calibration in future work; and (5) no native continuous regression output without target discretization.
+Six honest limitations remain: (1) blindness to non-local long-range XOR interactions separated by more than $K$ bytes; (2) tabular Dual-Grid coding ($K=4$) behaves as a hashed univariate/neighbor-pair model sensitive to column order and trails GBDTs on clean tables by 1.3--5.2\%; (3) RAM and inference latency scale linearly with class count $C$ ($40(C+1)$\,MiB at $K=5, b=19$, i.e., 280\,MiB for 6 classes and 840\,MiB for 20 classes vs.\ $< 1\text{\,MiB}$ for sparse TF-IDF linear models); (4) under extreme class imbalance with weak signal and tiny $n_{\min}$, equal-size subsampling ($2 m \le n_{\min}$) discards majority samples during the MDL gate, trading statistical power (higher Type II error) for exact null unbiasedness; (5) taking $\max_r$ over $L - w_{\mathrm{eff}} + 1$ sliding windows in Eq.~\eqref{eq:anomaly} introduces a systematic extreme-value length bias when normal documents have highly heterogeneous lengths $L$; and (6) no native continuous regression output without target discretization.
 
 % ============================================================================
 \section{Conclusion}
 \label{sec:conclusion}
 % ============================================================================
 
-EntroSketch addresses the core practical bottlenecks of compression-based machine learning: replacing quadratic \texttt{gzip+kNN} with $N$-independent $O(N)$ Count-Min multi-order PPM sketches, pairing exact per-table 2-hash document LOO calibration with a provably imbalance- and collision-invariant split-sample MDL pure-noise test (0/30 false positives across 50/50, 90/10, and 95/5 noise regimes), enabling continuous numeric proximity via adaptive-tag Dual-Grid quantile tile coding, and delivering high-AUC microsecond unsupervised anomaly detection on both structured logs and continuous waveforms.
+EntroSketch resolves core practical bottlenecks of compression-based learning: replacing quadratic \texttt{gzip+kNN} with $N$-independent $O(N)$ Count-Min multi-order PPM sketches, pairing exact per-table 2-hash document LOO calibration with a memory-optimal, imbalance- and collision-invariant Welch--Satterthwaite Split-Sample MDL test (1/50 false positives across 50/50, 90/10, 95/5, and $m{=}5$ 99/1 noise regimes), enabling continuous numeric proximity via adaptive-tag Dual-Grid quantile tile coding, and delivering microsecond unsupervised anomaly detection with exact Python--Rust parity.
 
 % ============================================================================
 \begin{thebibliography}{16}

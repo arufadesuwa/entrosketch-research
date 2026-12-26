@@ -33,6 +33,21 @@ _M3 = np.uint64(0x94D049BB133111EB)
 _BASE = np.uint64(263)
 
 
+def _student_t_crit(z: float, df: float) -> float:
+    """Cornish-Fisher 4-term Student-t critical value matching upper-tail alpha = 1 - Phi(z)."""
+    nu = max(4.0, float(df))
+    z2 = z * z
+    z3 = z2 * z
+    z5 = z3 * z2
+    z7 = z5 * z2
+    return (
+        z
+        + (z3 + z) / (4.0 * nu)
+        + (5.0 * z5 + 16.0 * z3 + 3.0 * z) / (96.0 * nu * nu)
+        + (3.0 * z7 + 19.0 * z5 + 17.0 * z3 - 15.0 * z) / (384.0 * nu * nu * nu)
+    )
+
+
 def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
     z = (x ^ seed) * _M1
     z = (z ^ (z >> np.uint64(30))) * _M2
@@ -605,42 +620,26 @@ class EntroSketchClassifier:
         docs = self.serializer_.fit_transform(X)
 
         self.priors_ = np.bincount(y_idx, minlength=C).astype(np.float64) / max(1, N)
-        self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
-        self.class_sketches_ = []
-        for c in range(C):
-            docs_c = [docs[i] for i in range(N) if y_idx[i] == c]
-            self.class_sketches_.append(ByteContextSketch(self.max_order, self.sketch_bits).update(docs_c))
 
-        # Exact LOO Shannon MDL bit-gain check + multi-order LLR calibration!
-        # Subsample up to 4000 docs if N is huge for fast calibration
-        if N > 4000:
-            rng = np.random.default_rng(42)
-            cal_idx = rng.choice(N, size=4000, replace=False)
-            cal_docs = [docs[i] for i in cal_idx]
-            cal_y = y_idx[cal_idx]
-        else:
-            cal_docs = docs
-            cal_y = y_idx
-
-        X_llr, bpb_bg, bpb_cls = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
-
-        # Exact Size-Matched Split-Sample MDL Pure-Noise Test:
-        # Partition n_eq = min_c N_c docs per class into two disjoint halves of size m = n_eq // 2:
-        # fit sketches on D_fit (m docs/class) and score strictly independent held-out D_val (m docs/class).
-        # Under H0 (I(X;Y) = 0), E[mean(Delta H) | sketches] == 0 IDENTICALLY for any class imbalance
-        # and any Count-Min hash collision state, and the C*m held-out scores are conditionally independent!
+        # Step 1 (Memory-Optimal Order): Run Exact Size-Matched Split-Sample MDL Pure-Noise Test
+        # BEFORE allocating full sketches, then free half-sketches immediately so peak RAM stays
+        # bounded at O((C+1) K M) rather than doubling!
         counts = np.bincount(y_idx, minlength=C)
-        n_min = int(np.min(counts))
-        if C < 2 or n_min < 4:
+        n_min = int(np.min(counts)) if C > 0 else 0
+        self.class_sketches_ = []
+        self.calibrator_: Optional[LogisticRegression] = None
+
+        if C < 2 or n_min < 10:
             self.mdl_bit_gain_ = 0.0
             self.mdl_z_score_ = 0.0
-            self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
+            self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
+            bpb_bg_sub, _ = self.bg_sketch_.score_docs_bpb(docs[: min(N, 512)], leave_one_out=False)
+            self.mean_bg_bpb_ = float(np.mean(bpb_bg_sub[:, -1])) if len(bpb_bg_sub) else 8.0
             self.signal_detected_ = False
-            self.calibrator_ = None
             return self
 
         rng_mdl = np.random.default_rng(42)
-        m_half = min(n_min // 2, max(2, 2000 // C))
+        m_half = min(n_min // 2, max(5, 2000 // C))
         val_docs: List[bytes] = []
         val_y_list: List[int] = []
         half_sketches: List[ByteContextSketch] = []
@@ -654,30 +653,66 @@ class EntroSketchClassifier:
             val_y_list.extend([c] * m_half)
 
         val_y = np.asarray(val_y_list, dtype=int)
-        bpb_mdl = np.empty((len(val_docs), C, self.max_order + 1), dtype=np.float64)
+        K1 = self.max_order + 1
+        bpb_mdl = np.empty((len(val_docs), C, K1), dtype=np.float64)
         for c in range(C):
             bpb_mdl[:, c], _ = half_sketches[c].score_docs_bpb(val_docs, leave_one_out=False)
+        del half_sketches  # Free half-sketches BEFORE allocating full sketches!
 
-        true_bpb = bpb_mdl[np.arange(len(val_y)), val_y, :]  # (C*m_half, K+1)
+        true_bpb = bpb_mdl[np.arange(len(val_y)), val_y, :]
         sum_all_bpb = np.sum(bpb_mdl, axis=1)
         other_mean_bpb = (sum_all_bpb - true_bpb) / max(1, C - 1)
         gains_per_order = other_mean_bpb - true_bpb
-        # Compute stratified within-class variance so E[gain | sketches] = 0 holds per-stratum!
         order_means = np.mean(gains_per_order, axis=0)
-        within_var = np.zeros(self.max_order + 1, dtype=np.float64)
+
+        # Stratified within-class variance + Welch-Satterthwaite Student-t critical value!
+        stratum_vars = np.empty((C, K1), dtype=np.float64)
         for c in range(C):
-            g_c = gains_per_order[val_y == c]
-            within_var += np.var(g_c, axis=0, ddof=1)
-        order_ses = np.sqrt(within_var / (C * C * m_half)) + 1e-12
-        order_zs = order_means / order_ses
+            stratum_vars[c] = np.var(gains_per_order[val_y == c], axis=0, ddof=1)
+        sum_v = np.sum(stratum_vars, axis=0)
+        sum_v2 = np.sum(stratum_vars * stratum_vars, axis=0)
+
+        order_zs = np.zeros(K1, dtype=np.float64)
+        order_pass = np.zeros(K1, dtype=bool)
+        for k in range(K1):
+            if sum_v[k] <= 1e-18:
+                order_zs[k] = 0.0
+                continue
+            se_k = math.sqrt(sum_v[k] / (C * C * m_half))
+            z_k = float(order_means[k] / se_k)
+            nu_k = (m_half - 1.0) * (sum_v[k] * sum_v[k]) / max(sum_v2[k], 1e-36)
+            t_crit_k = _student_t_crit(self.mdl_z_threshold, nu_k)
+            order_zs[k] = z_k
+            order_pass[k] = bool(order_means[k] > 1e-4 and z_k > t_crit_k)
 
         self.mdl_bit_gain_ = float(np.max(order_means))
         self.mdl_z_score_ = float(np.max(order_zs))
-        self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
-        self.signal_detected_ = bool(self.mdl_bit_gain_ > 1e-4 and self.mdl_z_score_ > self.mdl_z_threshold)
+        self.signal_detected_ = bool(np.any(order_pass))
 
-        self.calibrator_: Optional[LogisticRegression] = None
-        if self.calibrate and self.signal_detected_:
+        # Step 2: Allocate full sketches ONLY after half-sketches are freed!
+        self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
+        if not self.signal_detected_:
+            bpb_bg_sub, _ = self.bg_sketch_.score_docs_bpb(docs[: min(N, 512)], leave_one_out=False)
+            self.mean_bg_bpb_ = float(np.mean(bpb_bg_sub[:, -1])) if len(bpb_bg_sub) else 8.0
+            return self
+
+        for c in range(C):
+            docs_c = [docs[i] for i in range(N) if y_idx[i] == c]
+            self.class_sketches_.append(ByteContextSketch(self.max_order, self.sketch_bits).update(docs_c))
+
+        # Step 3: Exact per-table 2-hash LOO LLR calibration (subsample up to 4000 docs)
+        if N > 4000:
+            rng = np.random.default_rng(42)
+            cal_idx = rng.choice(N, size=4000, replace=False)
+            cal_docs = [docs[i] for i in cal_idx]
+            cal_y = y_idx[cal_idx]
+        else:
+            cal_docs = docs
+            cal_y = y_idx
+
+        X_llr, bpb_bg, _ = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
+        self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
+        if self.calibrate:
             self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
             self.calibrator_.fit(X_llr, cal_y)
 
@@ -689,7 +724,7 @@ class EntroSketchClassifier:
         class_to_idx = {c: i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_to_idx[v] for v in np.asarray(y_new)], dtype=int)
         self.bg_sketch_.update(docs)
-        for c in range(len(self.classes_)):
+        for c in range(len(self.class_sketches_)):
             docs_c = [docs[i] for i in range(len(docs)) if y_idx[i] == c]
             if docs_c:
                 self.class_sketches_[c].update(docs_c)
