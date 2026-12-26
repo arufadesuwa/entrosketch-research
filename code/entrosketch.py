@@ -46,9 +46,10 @@ def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
 
 class NumericQuantileByteCodec:
     """
-    Maps continuous numbers into a 5-byte coarse-to-fine Dual-Grid hierarchical byte stream:
-      - Grid A: coarse (6 bins), medium (18 bins), fine (64 bins)
-      - Grid B (half-bin shifted): coarse (6 bins), medium (18 bins)
+    Maps continuous numbers into an 11-byte Dual-Grid hierarchical byte stream (2-byte column tags,
+    9,216 unique tags):
+      - Grid A (6 bytes): [0x1E, tag1_hi, tag1_lo, coarse(6), medium(18), fine(64)]
+      - Grid B (5 bytes, half-bin shifted): [0x1F, tag2_hi, tag2_lo, coarse(6), medium(18)]
     Nearby numbers (e.g. 99.9 vs 100.0) share coarse AND medium bytes across BOTH grids so a
     multi-order byte context model naturally preserves continuous distance & outlier invariance!
     """
@@ -76,7 +77,7 @@ class NumericQuantileByteCodec:
         self.ps_ = np.clip(0.5 * (p_l + p_r) / len(finite), 0.0, 0.999999).astype(np.float64)
         return self
 
-    def encode_scalar(self, val: float, key_tag: int) -> bytes:
+    def encode_scalar(self, val: float, key_tag: int, wide_tag: bool = False) -> bytes:
         u = float(np.interp(val, self.xs_, self.ps_)) if math.isfinite(val) else 0.5
         # Disjoint byte namespaces so coarse/medium/fine levels never alias each other!
         c_a = int(min(5, u * 6.0))
@@ -84,12 +85,22 @@ class NumericQuantileByteCodec:
         f_a = int(min(63, u * 64.0))
         c_b = int(min(6, u * 6.0 + 0.5))
         m_b = int(min(18, u * 18.0 + 0.5))
-        # Emit two short hierarchical contexts: Grid A (tag, coarseA, medA, fineA) + Grid B (tag, coarseB, medB)
-        t1 = 0x20 + (key_tag % 96)
-        t2 = 0x20 + ((key_tag * 7 + 13) % 96)
+        # Adaptive column tag width: 1 byte when <= 96 numeric keys (9 B/feature),
+        # automatically widening to 2 bytes (9,216 unique tags, 11 B/feature) when > 96 keys!
+        if not wide_tag:
+            t1 = 0x20 + (key_tag % 96)
+            t2 = 0x20 + ((key_tag * 7 + 13) % 96)
+            return bytes([
+                0x1E, t1, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
+                0x1F, t2, 0x88 + c_b, 0xA4 + m_b,
+            ])
+        idx1 = key_tag % (96 * 96)
+        idx2 = (key_tag * 7 + 13) % (96 * 96)
+        t1_hi, t1_lo = 0x20 + (idx1 // 96), 0x20 + (idx1 % 96)
+        t2_hi, t2_lo = 0x20 + (idx2 // 96), 0x20 + (idx2 % 96)
         return bytes([
-            0x1E, t1, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
-            0x1F, t2, 0x88 + c_b, 0xA4 + m_b,
+            0x1E, t1_hi, t1_lo, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
+            0x1F, t2_hi, t2_lo, 0x88 + c_b, 0xA4 + m_b,
         ])
 
 
@@ -163,7 +174,7 @@ class UniversalByteSerializer:
                 return
             if self.numeric_aware and prefix in self.codecs_:
                 kid = self._get_key_id(prefix)
-                parts.append(self.codecs_[prefix].encode_scalar(fv, kid))
+                parts.append(self.codecs_[prefix].encode_scalar(fv, kid, wide_tag=(len(self.codecs_) > 96)))
             else:
                 parts.append(f"\x1c{prefix}={fv:.4g}".encode("utf-8"))
         elif isinstance(obj, bytes):
@@ -218,19 +229,40 @@ class UniversalByteSerializer:
                 f_a = np.minimum(63, (u_mat * 64.0).astype(np.int32)) + 0xB0
                 c_b = np.minimum(6, (u_mat * 6.0 + 0.5).astype(np.int32)) + 0x88
                 m_b = np.minimum(18, (u_mat * 18.0 + 0.5).astype(np.int32)) + 0xA4
-                buf = np.empty((N, P, 9), dtype=np.uint8)
-                tags1 = np.array([0x20 + (j % 96) for j in range(P)], dtype=np.uint8)
-                tags2 = np.array([0x20 + ((j * 7 + 13) % 96) for j in range(P)], dtype=np.uint8)
-                buf[:, :, 0] = 0x1E
-                buf[:, :, 1] = tags1[None, :]
-                buf[:, :, 2] = c_a
-                buf[:, :, 3] = m_a
-                buf[:, :, 4] = f_a
-                buf[:, :, 5] = 0x1F
-                buf[:, :, 6] = tags2[None, :]
-                buf[:, :, 7] = c_b
-                buf[:, :, 8] = m_b
-                flat = buf.reshape(N, P * 9)
+                if P <= 96:
+                    buf = np.empty((N, P, 9), dtype=np.uint8)
+                    tags1 = np.array([0x20 + (j % 96) for j in range(P)], dtype=np.uint8)
+                    tags2 = np.array([0x20 + ((j * 7 + 13) % 96) for j in range(P)], dtype=np.uint8)
+                    buf[:, :, 0] = 0x1E
+                    buf[:, :, 1] = tags1[None, :]
+                    buf[:, :, 2] = c_a
+                    buf[:, :, 3] = m_a
+                    buf[:, :, 4] = f_a
+                    buf[:, :, 5] = 0x1F
+                    buf[:, :, 6] = tags2[None, :]
+                    buf[:, :, 7] = c_b
+                    buf[:, :, 8] = m_b
+                    flat = buf.reshape(N, P * 9)
+                else:
+                    buf = np.empty((N, P, 11), dtype=np.uint8)
+                    idx1 = np.array([j % (96 * 96) for j in range(P)], dtype=np.int32)
+                    idx2 = np.array([(j * 7 + 13) % (96 * 96) for j in range(P)], dtype=np.int32)
+                    t1_hi = (0x20 + (idx1 // 96)).astype(np.uint8)
+                    t1_lo = (0x20 + (idx1 % 96)).astype(np.uint8)
+                    t2_hi = (0x20 + (idx2 // 96)).astype(np.uint8)
+                    t2_lo = (0x20 + (idx2 % 96)).astype(np.uint8)
+                    buf[:, :, 0] = 0x1E
+                    buf[:, :, 1] = t1_hi[None, :]
+                    buf[:, :, 2] = t1_lo[None, :]
+                    buf[:, :, 3] = c_a
+                    buf[:, :, 4] = m_a
+                    buf[:, :, 5] = f_a
+                    buf[:, :, 6] = 0x1F
+                    buf[:, :, 7] = t2_hi[None, :]
+                    buf[:, :, 8] = t2_lo[None, :]
+                    buf[:, :, 9] = c_b
+                    buf[:, :, 10] = m_b
+                    flat = buf.reshape(N, P * 11)
                 for i in range(N):
                     out.append(flat[i].tobytes()[: self.max_bytes])
             else:
@@ -443,20 +475,26 @@ class ByteContextSketch:
             h1_p = (_mix64(ph, k_seed ^ _M3) & self.mask).astype(np.int64)
             h2_p = (_mix64(ph, k_seed ^ (_M1 ^ _M3)) & self.mask).astype(np.int64)
 
-            c_ctx = np.minimum(self.ctx_t1_[idx][h1_c], self.ctx_t2_[idx][h2_c]).astype(np.float64)
-            c_pair = np.minimum(self.pair_t1_[idx][h1_p], self.pair_t2_[idx][h2_p]).astype(np.float64)
-
             if leave_one_out:
                 dk = doc_ids[target_pos]
-                # Exact per-document LOO count subtraction on hashed contexts & pairs!
-                # Pack (doc_id, hash) into unique 64-bit keys (using uint64 to avoid overflow)
-                dk_u = dk.astype(np.uint64)
-                ck_keys = (dk_u << np.uint64(24)) | (h1_c.astype(np.uint64) & np.uint64(0xFFFFFF))
-                _, inv_c, cnt_c = np.unique(ck_keys, return_inverse=True, return_counts=True)
-                pk_keys = (dk_u << np.uint64(24)) | (h1_p.astype(np.uint64) & np.uint64(0xFFFFFF))
-                _, inv_p, cnt_p = np.unique(pk_keys, return_inverse=True, return_counts=True)
-                c_ctx = np.maximum(0.0, c_ctx - cnt_c[inv_c])
-                c_pair = np.maximum(0.0, c_pair - cnt_p[inv_p])
+                # Exact per-table 2-hash LOO count subtraction BEFORE Count-Min min()!
+                # Pack (doc_id, table_slot) into unique uint64 keys (supports sketch_bits <= 24)
+                dk_u = dk.astype(np.uint64) << np.uint64(24)
+                _, inv_c1, cnt_c1 = np.unique(dk_u | (h1_c.astype(np.uint64) & np.uint64(0xFFFFFF)), return_inverse=True, return_counts=True)
+                _, inv_c2, cnt_c2 = np.unique(dk_u | (h2_c.astype(np.uint64) & np.uint64(0xFFFFFF)), return_inverse=True, return_counts=True)
+                _, inv_p1, cnt_p1 = np.unique(dk_u | (h1_p.astype(np.uint64) & np.uint64(0xFFFFFF)), return_inverse=True, return_counts=True)
+                _, inv_p2, cnt_p2 = np.unique(dk_u | (h2_p.astype(np.uint64) & np.uint64(0xFFFFFF)), return_inverse=True, return_counts=True)
+
+                c_ctx1 = np.maximum(0.0, self.ctx_t1_[idx][h1_c].astype(np.float64) - cnt_c1[inv_c1])
+                c_ctx2 = np.maximum(0.0, self.ctx_t2_[idx][h2_c].astype(np.float64) - cnt_c2[inv_c2])
+                c_ctx = np.minimum(c_ctx1, c_ctx2)
+
+                c_pair1 = np.maximum(0.0, self.pair_t1_[idx][h1_p].astype(np.float64) - cnt_p1[inv_p1])
+                c_pair2 = np.maximum(0.0, self.pair_t2_[idx][h2_p].astype(np.float64) - cnt_p2[inv_p2])
+                c_pair = np.minimum(c_pair1, c_pair2)
+            else:
+                c_ctx = np.minimum(self.ctx_t1_[idx][h1_c], self.ctx_t2_[idx][h2_c]).astype(np.float64)
+                c_pair = np.minimum(self.pair_t1_[idx][h1_p], self.pair_t2_[idx][h2_p]).astype(np.float64)
 
             c_pair = np.minimum(c_pair, c_ctx)
             ak = self.alphas_[k]
@@ -511,7 +549,7 @@ class EntroSketchClassifier:
         numeric_aware: bool = True,
         max_bytes: int = 8192,
         calibrate: bool = True,
-        mdl_z_threshold: float = 2.5,
+        mdl_z_threshold: float = 3.1,
     ):
         self.max_order = max_order
         self.sketch_bits = sketch_bits
@@ -586,14 +624,51 @@ class EntroSketchClassifier:
 
         X_llr, bpb_bg, bpb_cls = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
 
-        # Unbiased Empirical Mutual Information Bit-Gain (LOO):
-        # Compare true class bpb against mean of OTHER classes (equal sample size N/C, eliminates small-N bias!)
-        true_bpb = bpb_cls[np.arange(len(cal_y)), cal_y, :]  # (N_cal, K+1)
-        sum_all_bpb = np.sum(bpb_cls, axis=1)  # (N_cal, K+1)
+        # Exact Size-Matched Split-Sample MDL Pure-Noise Test:
+        # Partition n_eq = min_c N_c docs per class into two disjoint halves of size m = n_eq // 2:
+        # fit sketches on D_fit (m docs/class) and score strictly independent held-out D_val (m docs/class).
+        # Under H0 (I(X;Y) = 0), E[mean(Delta H) | sketches] == 0 IDENTICALLY for any class imbalance
+        # and any Count-Min hash collision state, and the C*m held-out scores are conditionally independent!
+        counts = np.bincount(y_idx, minlength=C)
+        n_min = int(np.min(counts))
+        if C < 2 or n_min < 4:
+            self.mdl_bit_gain_ = 0.0
+            self.mdl_z_score_ = 0.0
+            self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
+            self.signal_detected_ = False
+            self.calibrator_ = None
+            return self
+
+        rng_mdl = np.random.default_rng(42)
+        m_half = min(n_min // 2, max(2, 2000 // C))
+        val_docs: List[bytes] = []
+        val_y_list: List[int] = []
+        half_sketches: List[ByteContextSketch] = []
+        for c in range(C):
+            idx_c_all = np.flatnonzero(y_idx == c)
+            perm_c = rng_mdl.permutation(idx_c_all)
+            fit_c = [docs[int(i)] for i in perm_c[:m_half]]
+            val_c = [docs[int(i)] for i in perm_c[m_half : 2 * m_half]]
+            half_sketches.append(ByteContextSketch(self.max_order, self.sketch_bits).update(fit_c))
+            val_docs.extend(val_c)
+            val_y_list.extend([c] * m_half)
+
+        val_y = np.asarray(val_y_list, dtype=int)
+        bpb_mdl = np.empty((len(val_docs), C, self.max_order + 1), dtype=np.float64)
+        for c in range(C):
+            bpb_mdl[:, c], _ = half_sketches[c].score_docs_bpb(val_docs, leave_one_out=False)
+
+        true_bpb = bpb_mdl[np.arange(len(val_y)), val_y, :]  # (C*m_half, K+1)
+        sum_all_bpb = np.sum(bpb_mdl, axis=1)
         other_mean_bpb = (sum_all_bpb - true_bpb) / max(1, C - 1)
-        gains_per_order = other_mean_bpb - true_bpb  # Positive iff true class compresses better than other classes!
+        gains_per_order = other_mean_bpb - true_bpb
+        # Compute stratified within-class variance so E[gain | sketches] = 0 holds per-stratum!
         order_means = np.mean(gains_per_order, axis=0)
-        order_ses = np.std(gains_per_order, axis=0) / math.sqrt(len(cal_y)) + 1e-12
+        within_var = np.zeros(self.max_order + 1, dtype=np.float64)
+        for c in range(C):
+            g_c = gains_per_order[val_y == c]
+            within_var += np.var(g_c, axis=0, ddof=1)
+        order_ses = np.sqrt(within_var / (C * C * m_half)) + 1e-12
         order_zs = order_means / order_ses
 
         self.mdl_bit_gain_ = float(np.max(order_means))
