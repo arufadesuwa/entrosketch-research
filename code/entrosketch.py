@@ -1,0 +1,678 @@
+"""
+EntroSketch: Linear-Time Multi-Order Byte/Entropy Context-Sketch Learner
+Zero-schema O(N) compression-based ML with:
+  1. Pure raw-byte streaming Count-Min Multi-Order PPM/KT Context Sketch (O(N) train, O(L*C) predict —
+     replaces O(N^2) gzip+kNN!).
+  2. Exact Document-Level Leave-One-Out (LOO) Bits-Per-Byte + Background-Subtracted LLR Calibration
+     + Shannon MDL Pure-Noise Detector (empirical Mutual Information bit-gain).
+  3. Dual-Grid Hierarchical Multi-Resolution Quantile Byte Serialization so continuous numbers
+     preserve smooth metric distance inside a pure byte compressor (plus delta-byte coding for 1D signals!).
+  4. Built-in Unsupervised Anomaly Detector combining global BPB + sliding local-surprise window BPB.
+  5. Single-pass online streaming partial_fit().
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+
+# ---------------------------------------------------------------------------
+# Fast vectorized 64-bit SplitMix hashing for byte n-grams (C-speed in NumPy)
+# ---------------------------------------------------------------------------
+
+_SENTINEL = np.uint64(256)  # Out-of-band document delimiter (never collides with bytes 0..255!)
+_M1 = np.uint64(0x9E3779B97F4A7C15)
+_M2 = np.uint64(0xBF58476D1CE4E5B9)
+_M3 = np.uint64(0x94D049BB133111EB)
+_BASE = np.uint64(263)
+
+
+def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
+    z = (x ^ seed) * _M1
+    z = (z ^ (z >> np.uint64(30))) * _M2
+    z = (z ^ (z >> np.uint64(27))) * _M3
+    return z ^ (z >> np.uint64(31))
+
+
+# ---------------------------------------------------------------------------
+# Dual-Grid Hierarchical Multi-Resolution Quantile Byte Serializer
+# ---------------------------------------------------------------------------
+
+class NumericQuantileByteCodec:
+    """
+    Maps continuous numbers into a 5-byte coarse-to-fine Dual-Grid hierarchical byte stream:
+      - Grid A: coarse (6 bins), medium (18 bins), fine (64 bins)
+      - Grid B (half-bin shifted): coarse (6 bins), medium (18 bins)
+    Nearby numbers (e.g. 99.9 vs 100.0) share coarse AND medium bytes across BOTH grids so a
+    multi-order byte context model naturally preserves continuous distance & outlier invariance!
+    """
+
+    def __init__(self, n_knots: int = 64):
+        self.n_knots = n_knots
+
+    def fit(self, values: np.ndarray) -> "NumericQuantileByteCodec":
+        finite = values[np.isfinite(values)]
+        if len(finite) < 4:
+            self.xs_ = np.array([0.0, 1.0], dtype=np.float64)
+            self.ps_ = np.array([0.5, 0.5], dtype=np.float64)
+            return self
+        qs = np.linspace(0.002, 0.998, self.n_knots)
+        raw_x = np.quantile(finite, qs)
+        uniq_x = np.unique(raw_x)
+        if len(uniq_x) < 2:
+            self.xs_ = np.array([uniq_x[0], uniq_x[0] + 1.0], dtype=np.float64)
+            self.ps_ = np.array([0.5, 0.5], dtype=np.float64)
+            return self
+        s_fin = np.sort(finite)
+        p_l = np.searchsorted(s_fin, uniq_x, side="left")
+        p_r = np.searchsorted(s_fin, uniq_x, side="right")
+        self.xs_ = uniq_x.astype(np.float64)
+        self.ps_ = np.clip(0.5 * (p_l + p_r) / len(finite), 0.0, 0.999999).astype(np.float64)
+        return self
+
+    def encode_scalar(self, val: float, key_tag: int) -> bytes:
+        u = float(np.interp(val, self.xs_, self.ps_)) if math.isfinite(val) else 0.5
+        # Disjoint byte namespaces so coarse/medium/fine levels never alias each other!
+        c_a = int(min(5, u * 6.0))
+        m_a = int(min(17, u * 18.0))
+        f_a = int(min(63, u * 64.0))
+        c_b = int(min(6, u * 6.0 + 0.5))
+        m_b = int(min(18, u * 18.0 + 0.5))
+        # Emit two short hierarchical contexts: Grid A (tag, coarseA, medA, fineA) + Grid B (tag, coarseB, medB)
+        t1 = 0x20 + (key_tag % 96)
+        t2 = 0x20 + ((key_tag * 7 + 13) % 96)
+        return bytes([
+            0x1E, t1, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
+            0x1F, t2, 0x88 + c_b, 0xA4 + m_b,
+        ])
+
+
+def encode_signal_to_bytes(sig: np.ndarray) -> bytes:
+    """
+    Encode a 1D continuous waveform/time-series into delta-quantized bytes capturing
+    amplitude, 1st derivative (velocity/frequency), and 2nd derivative (curvature)!
+    """
+    arr = np.asarray(sig, dtype=np.float64).ravel()
+    if len(arr) < 3:
+        return b"\x00"
+    m = float(np.median(arr))
+    sd = float(1.4826 * np.median(np.abs(arr - m))) + 1e-6
+    z = np.clip((arr - m) / sd, -3.0, 3.0)
+    d1 = np.diff(z, prepend=z[0])
+    d1_sd = float(1.4826 * np.median(np.abs(d1))) + 1e-6
+    z1 = np.clip(d1 / d1_sd, -3.0, 3.0)
+    d2 = np.diff(z1, prepend=z1[0])
+    d2_sd = float(1.4826 * np.median(np.abs(d2))) + 1e-6
+    z2 = np.clip(d2 / d2_sd, -3.0, 3.0)
+
+    b0 = np.clip(((z + 3.0) / 6.0 * 16.0).astype(np.int32), 0, 15) + 0x20
+    b1 = np.clip(((z1 + 3.0) / 6.0 * 16.0).astype(np.int32), 0, 15) + 0x40
+    b2 = np.clip(((z2 + 3.0) / 6.0 * 16.0).astype(np.int32), 0, 15) + 0x60
+    interleaved = np.empty(len(arr) * 3, dtype=np.uint8)
+    interleaved[0::3] = b0
+    interleaved[1::3] = b1
+    interleaved[2::3] = b2
+    return interleaved.tobytes()
+
+
+class UniversalByteSerializer:
+    """
+    Converts ANY input (raw bytes, raw str, 1D signal tuple, dict/JSON, tabular 2D array)
+    into a clean byte stream while preserving continuous numeric distance!
+    """
+
+    def __init__(self, numeric_aware: bool = True, max_bytes: int = 8192):
+        self.numeric_aware = numeric_aware
+        self.max_bytes = max_bytes
+        self.codecs_: Dict[str, NumericQuantileByteCodec] = {}
+        self.key_ids_: Dict[str, int] = {}
+
+    def _get_key_id(self, k: str) -> int:
+        kid = self.key_ids_.get(k)
+        if kid is None:
+            kid = len(self.key_ids_)
+            self.key_ids_[k] = kid
+        return kid
+
+    def _collect_dict_nums(self, obj: Any, prefix: str, out: Dict[str, List[float]]) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                self._collect_dict_nums(v, f"{prefix}.{k}" if prefix else str(k), out)
+        elif isinstance(obj, (int, float, np.integer, np.floating)) and not isinstance(obj, bool):
+            fv = float(obj)
+            if math.isfinite(fv):
+                out[prefix].append(fv)
+
+    def _serialize_dict(self, obj: Any, prefix: str, parts: List[bytes]) -> None:
+        if obj is None:
+            return
+        if isinstance(obj, dict):
+            for k in sorted(obj.keys(), key=str):
+                self._serialize_dict(obj[k], f"{prefix}.{k}" if prefix else str(k), parts)
+        elif isinstance(obj, bool):
+            parts.append(f"\x1c{prefix}={'T' if obj else 'F'}".encode("utf-8"))
+        elif isinstance(obj, (int, float, np.integer, np.floating)):
+            fv = float(obj)
+            if not math.isfinite(fv):
+                return
+            if self.numeric_aware and prefix in self.codecs_:
+                kid = self._get_key_id(prefix)
+                parts.append(self.codecs_[prefix].encode_scalar(fv, kid))
+            else:
+                parts.append(f"\x1c{prefix}={fv:.4g}".encode("utf-8"))
+        elif isinstance(obj, bytes):
+            parts.append(b"\x1c" + prefix.encode("utf-8") + b"=" + obj[: self.max_bytes])
+        elif isinstance(obj, str):
+            parts.append(f"\x1c{prefix}={obj}".encode("utf-8", errors="ignore"))
+        elif isinstance(obj, (list, tuple, set, frozenset)):
+            items = sorted(obj, key=str) if isinstance(obj, (set, frozenset)) else obj
+            parts.append(f"\x1c{prefix}=[".encode("utf-8"))
+            for item in items[:64]:
+                self._serialize_dict(item, prefix, parts)
+            parts.append(b"]")
+        else:
+            parts.append(f"\x1c{prefix}={obj}".encode("utf-8", errors="ignore"))
+
+    def fit_transform(self, X: Any) -> List[bytes]:
+        if isinstance(X, np.ndarray) and X.ndim == 2 and np.issubdtype(X.dtype, np.number):
+            X_arr = np.asarray(X, dtype=np.float64)
+            P = X_arr.shape[1]
+            self.is_tabular_ = True
+            if self.numeric_aware:
+                for j in range(P):
+                    k = f"f{j}"
+                    self._get_key_id(k)
+                    self.codecs_[k] = NumericQuantileByteCodec(64).fit(X_arr[:, j])
+            return self.transform(X_arr)
+
+        self.is_tabular_ = False
+        if len(X) > 0 and isinstance(X[0], dict) and self.numeric_aware:
+            num_vals: Dict[str, List[float]] = defaultdict(list)
+            for rec in X:
+                self._collect_dict_nums(rec, "", num_vals)
+            for k, vals in num_vals.items():
+                self._get_key_id(k)
+                self.codecs_[k] = NumericQuantileByteCodec(64).fit(np.asarray(vals, dtype=np.float64))
+        return self.transform(X)
+
+    def transform(self, X: Any) -> List[bytes]:
+        if isinstance(X, np.ndarray) and X.ndim == 2 and np.issubdtype(X.dtype, np.number):
+            X_arr = np.asarray(X, dtype=np.float64)
+            N, P = X_arr.shape
+            out: List[bytes] = []
+            if self.numeric_aware:
+                # Vectorized quantile lookup for speed!
+                u_mat = np.empty((N, P), dtype=np.float64)
+                for j in range(P):
+                    codec = self.codecs_[f"f{j}"]
+                    col = X_arr[:, j]
+                    u_mat[:, j] = np.interp(np.where(np.isfinite(col), col, codec.xs_[len(codec.xs_) // 2]), codec.xs_, codec.ps_)
+                c_a = np.minimum(5, (u_mat * 6.0).astype(np.int32)) + 0x80
+                m_a = np.minimum(17, (u_mat * 18.0).astype(np.int32)) + 0x90
+                f_a = np.minimum(63, (u_mat * 64.0).astype(np.int32)) + 0xB0
+                c_b = np.minimum(6, (u_mat * 6.0 + 0.5).astype(np.int32)) + 0x88
+                m_b = np.minimum(18, (u_mat * 18.0 + 0.5).astype(np.int32)) + 0xA4
+                buf = np.empty((N, P, 9), dtype=np.uint8)
+                tags1 = np.array([0x20 + (j % 96) for j in range(P)], dtype=np.uint8)
+                tags2 = np.array([0x20 + ((j * 7 + 13) % 96) for j in range(P)], dtype=np.uint8)
+                buf[:, :, 0] = 0x1E
+                buf[:, :, 1] = tags1[None, :]
+                buf[:, :, 2] = c_a
+                buf[:, :, 3] = m_a
+                buf[:, :, 4] = f_a
+                buf[:, :, 5] = 0x1F
+                buf[:, :, 6] = tags2[None, :]
+                buf[:, :, 7] = c_b
+                buf[:, :, 8] = m_b
+                flat = buf.reshape(N, P * 9)
+                for i in range(N):
+                    out.append(flat[i].tobytes()[: self.max_bytes])
+            else:
+                for i in range(N):
+                    s = " ".join(f"f{j}={X_arr[i, j]:.4g}" for j in range(P))
+                    out.append(s.encode("ascii")[: self.max_bytes])
+            return out
+
+        out = []
+        for item in X:
+            if isinstance(item, (bytes, bytearray)):
+                out.append(bytes(item[: self.max_bytes]))
+            elif isinstance(item, str):
+                out.append(item.encode("utf-8", errors="ignore")[: self.max_bytes])
+            elif isinstance(item, tuple) and len(item) == 2 and item[0] == "signal":
+                out.append(encode_signal_to_bytes(item[1])[: self.max_bytes])
+            elif isinstance(item, np.ndarray) and item.ndim == 1:
+                out.append(encode_signal_to_bytes(item)[: self.max_bytes])
+            elif isinstance(item, dict):
+                parts: List[bytes] = []
+                self._serialize_dict(item, "", parts)
+                out.append(b"".join(parts)[: self.max_bytes])
+            else:
+                out.append(str(item).encode("utf-8", errors="ignore")[: self.max_bytes])
+        return out
+
+
+# ---------------------------------------------------------------------------
+# Streaming 2-Hash Count-Min Multi-Order PPM Byte Context Sketch
+# ---------------------------------------------------------------------------
+
+class ByteContextSketch:
+    """
+    Fixed-memory O(1)-RAM streaming multi-order byte language model (orders 0..max_order).
+    Uses exact counts for order 0 (256 bytes) and 2-hash Count-Min Sketches for orders 1..K,
+    computing recursive smoothed PPM/KT probabilities in fully vectorized NumPy!
+    """
+
+    def __init__(self, max_order: int = 5, sketch_bits: int = 18):
+        self.max_order = max_order
+        self.sketch_bits = sketch_bits
+        self.table_size = 1 << sketch_bits
+        self.mask = np.uint64(self.table_size - 1)
+
+        # Order 0: exact byte histogram
+        self.c0_ = np.zeros(256, dtype=np.uint32)
+        self.total_bytes_: int = 0
+
+        # Orders 1..max_order: 2-hash Count-Min tables for context counts & (context, byte) pair counts
+        self.ctx_t1_ = [np.zeros(self.table_size, dtype=np.uint32) for _ in range(max_order)]
+        self.ctx_t2_ = [np.zeros(self.table_size, dtype=np.uint32) for _ in range(max_order)]
+        self.pair_t1_ = [np.zeros(self.table_size, dtype=np.uint32) for _ in range(max_order)]
+        self.pair_t2_ = [np.zeros(self.table_size, dtype=np.uint32) for _ in range(max_order)]
+
+        # Smooth Dirichlet/KT backoff alphas (higher base prevents over-betting on 1-count random collisions!)
+        base_alphas = [1.0, 4.0, 3.0, 2.5, 2.0, 1.5, 1.2, 1.0]
+        self.alphas_ = [base_alphas[min(k, len(base_alphas) - 1)] for k in range(max_order + 1)]
+
+    @staticmethod
+    def _concat_docs(docs: Sequence[bytes], pad: int) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Concatenate docs separated by `pad` out-of-band SENTINEL (256) tokens so rolling
+        n-grams NEVER cross document boundaries! Returns (arr_u64, doc_slices).
+        """
+        total_len = sum(len(d) + pad for d in docs)
+        buf = np.full(total_len, _SENTINEL, dtype=np.uint64)
+        slices = np.empty((len(docs), 2), dtype=np.int64)
+        pos = 0
+        for i, d in enumerate(docs):
+            n = len(d)
+            if n > 0:
+                buf[pos : pos + n] = np.frombuffer(d, dtype=np.uint8)
+            slices[i, 0] = pos
+            slices[i, 1] = pos + n
+            pos += n + pad
+        return buf, slices
+
+    def _compute_order_hashes(self, buf: np.ndarray) -> Tuple[np.ndarray, List[Tuple[np.ndarray, np.ndarray, np.ndarray]]]:
+        """
+        Vectorized rolling hashes for orders 1..max_order on concatenated buffer.
+        Returns (valid_byte_mask, list of (valid_mask_k, ctx_hash_k, pair_hash_k) for k=1..max_order).
+        """
+        valid0 = buf < _SENTINEL
+        L = len(buf)
+        results: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        if L <= 1:
+            return valid0, results
+
+        # Rolling polynomial hash over valid (non-sentinel) windows
+        ctx_h = buf[:-1].copy()
+        ctx_valid = valid0[:-1].copy()
+        for k in range(1, self.max_order + 1):
+            if L <= k:
+                break
+            nxt = buf[k:]
+            nxt_valid = valid0[k:]
+            # Position valid iff all k context bytes AND next byte are < 256
+            v_mask = ctx_valid & nxt_valid
+            pair_h = ctx_h * _BASE + nxt
+            results.append((v_mask, ctx_h, pair_h))
+            # Advance rolling hash for order k+1
+            if k < self.max_order and L > k + 1:
+                ctx_h = pair_h[:-1]
+                ctx_valid = v_mask[:-1]
+        return valid0, results
+
+    def update(self, docs: Sequence[bytes]) -> "ByteContextSketch":
+        """Single-pass vectorized O(total bytes) streaming update!"""
+        if not docs:
+            return self
+        pad = self.max_order + 1
+        buf, _ = self._concat_docs(docs, pad)
+        valid0, order_hashes = self._compute_order_hashes(buf)
+
+        # Order 0 exact update
+        b0 = buf[valid0].astype(np.int64)
+        if len(b0) > 0:
+            self.c0_ += np.bincount(b0, minlength=256).astype(np.uint32)
+            self.total_bytes_ += int(len(b0))
+
+        # Orders 1..K Count-Min update
+        for idx, (v_mask, ctx_h, pair_h) in enumerate(order_hashes):
+            if not np.any(v_mask):
+                continue
+            ch = ctx_h[v_mask]
+            ph = pair_h[v_mask]
+            k_seed = np.uint64(((idx + 1) * 0x517CC1B727220A95) & 0xFFFFFFFFFFFFFFFF)
+
+            h1_c = (_mix64(ch, k_seed ^ _M1) & self.mask).astype(np.int64)
+            h2_c = (_mix64(ch, k_seed ^ _M2) & self.mask).astype(np.int64)
+            h1_p = (_mix64(ph, k_seed ^ _M3) & self.mask).astype(np.int64)
+            h2_p = (_mix64(ph, k_seed ^ (_M1 ^ _M3)) & self.mask).astype(np.int64)
+
+            self.ctx_t1_[idx] += np.bincount(h1_c, minlength=self.table_size).astype(np.uint32)
+            self.ctx_t2_[idx] += np.bincount(h2_c, minlength=self.table_size).astype(np.uint32)
+            self.pair_t1_[idx] += np.bincount(h1_p, minlength=self.table_size).astype(np.uint32)
+            self.pair_t2_[idx] += np.bincount(h2_p, minlength=self.table_size).astype(np.uint32)
+        return self
+
+    def score_docs_bpb(
+        self,
+        docs: Sequence[bytes],
+        leave_one_out: bool = False,
+        return_local_max: bool = False,
+        window_size: int = 16,
+    ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        """
+        Compute multi-order Bits-Per-Byte matrix of shape (N, max_order + 1) for all docs in O(total bytes)!
+        When leave_one_out=True, subtracts each document's own transition counts for exact zero-leakage LOO!
+        """
+        N = len(docs)
+        K = self.max_order
+        if N == 0:
+            return np.zeros((0, K + 1), dtype=np.float64), (np.zeros(0) if return_local_max else None)
+
+        pad = K + 1
+        buf, slices = self._concat_docs(docs, pad)
+        L = len(buf)
+        valid0, order_hashes = self._compute_order_hashes(buf)
+
+        # Build doc_id array for fast vectorized per-document LOO & mean reduction!
+        doc_ids = np.full(L, -1, dtype=np.int64)
+        for i in range(N):
+            s, e = slices[i, 0], slices[i, 1]
+            doc_ids[s:e] = i
+
+        # Order 0 probability at every valid byte position
+        p_curr = np.full(L, 1.0 / 256.0, dtype=np.float64)
+        v0_idx = np.flatnonzero(valid0)
+        b0 = buf[v0_idx].astype(np.int64)
+        c0_pair = self.c0_[b0].astype(np.float64)
+        c0_ctx = np.full(len(v0_idx), float(self.total_bytes_), dtype=np.float64)
+
+        if leave_one_out and len(v0_idx) > 0:
+            # Subtract each doc's own byte counts & doc length cleanly!
+            d0 = doc_ids[v0_idx]
+            doc_lens = (slices[:, 1] - slices[:, 0]).astype(np.float64)
+            c0_ctx = np.maximum(0.0, c0_ctx - doc_lens[d0])
+            # Count occurrences of (doc_id, byte) within each doc
+            pair_keys0 = d0 * 256 + b0
+            uniq0, inv0, cnt0 = np.unique(pair_keys0, return_inverse=True, return_counts=True)
+            c0_pair = np.maximum(0.0, c0_pair - cnt0[inv0])
+            c0_pair = np.minimum(c0_pair, c0_ctx)
+
+        a0 = self.alphas_[0]
+        p_curr[v0_idx] = (c0_pair + a0 * (1.0 / 256.0)) / (c0_ctx + a0)
+
+        bpb_mat = np.full((N, K + 1), 8.0, dtype=np.float64)
+        bits0 = -np.log2(np.clip(p_curr[v0_idx], 1e-12, 1.0))
+        d0 = doc_ids[v0_idx]
+        cnt_d0 = np.bincount(d0, minlength=N)
+        sum_d0 = np.bincount(d0, weights=bits0, minlength=N)
+        nonzero0 = cnt_d0 > 0
+        bpb_mat[nonzero0, 0] = sum_d0[nonzero0] / cnt_d0[nonzero0]
+
+        # Recursive interpolated PPM for orders 1..K
+        for idx, (v_mask, ctx_h, pair_h) in enumerate(order_hashes):
+            k = idx + 1
+            pos = np.flatnonzero(v_mask)  # byte target is at index pos + k
+            if len(pos) == 0:
+                bpb_mat[:, k] = bpb_mat[:, k - 1]
+                continue
+            target_pos = pos + k
+            ch = ctx_h[pos]
+            ph = pair_h[pos]
+            k_seed = np.uint64((k * 0x517CC1B727220A95) & 0xFFFFFFFFFFFFFFFF)
+
+            h1_c = (_mix64(ch, k_seed ^ _M1) & self.mask).astype(np.int64)
+            h2_c = (_mix64(ch, k_seed ^ _M2) & self.mask).astype(np.int64)
+            h1_p = (_mix64(ph, k_seed ^ _M3) & self.mask).astype(np.int64)
+            h2_p = (_mix64(ph, k_seed ^ (_M1 ^ _M3)) & self.mask).astype(np.int64)
+
+            c_ctx = np.minimum(self.ctx_t1_[idx][h1_c], self.ctx_t2_[idx][h2_c]).astype(np.float64)
+            c_pair = np.minimum(self.pair_t1_[idx][h1_p], self.pair_t2_[idx][h2_p]).astype(np.float64)
+
+            if leave_one_out:
+                dk = doc_ids[target_pos]
+                # Exact per-document LOO count subtraction on hashed contexts & pairs!
+                # Pack (doc_id, hash) into unique 64-bit keys (using uint64 to avoid overflow)
+                dk_u = dk.astype(np.uint64)
+                ck_keys = (dk_u << np.uint64(24)) | (h1_c.astype(np.uint64) & np.uint64(0xFFFFFF))
+                _, inv_c, cnt_c = np.unique(ck_keys, return_inverse=True, return_counts=True)
+                pk_keys = (dk_u << np.uint64(24)) | (h1_p.astype(np.uint64) & np.uint64(0xFFFFFF))
+                _, inv_p, cnt_p = np.unique(pk_keys, return_inverse=True, return_counts=True)
+                c_ctx = np.maximum(0.0, c_ctx - cnt_c[inv_c])
+                c_pair = np.maximum(0.0, c_pair - cnt_p[inv_p])
+
+            c_pair = np.minimum(c_pair, c_ctx)
+            ak = self.alphas_[k]
+            p_prev = p_curr[target_pos]
+            p_new = (c_pair + ak * p_prev) / (c_ctx + ak)
+            p_curr[target_pos] = p_new
+
+            bits_k = -np.log2(np.clip(p_new, 1e-12, 1.0))
+            dk = doc_ids[target_pos]
+            cnt_dk = np.bincount(dk, minlength=N)
+            sum_dk = np.bincount(dk, weights=bits_k, minlength=N)
+            nz = cnt_dk > 0
+            bpb_mat[nz, k] = sum_dk[nz] / cnt_dk[nz]
+            bpb_mat[~nz, k] = bpb_mat[~nz, k - 1]
+
+        local_max: Optional[np.ndarray] = None
+        if return_local_max:
+            all_bits = -np.log2(np.clip(p_curr, 1e-12, 1.0))
+            local_max = np.empty(N, dtype=np.float64)
+            w = max(4, window_size)
+            for i in range(N):
+                s, e = slices[i, 0], slices[i, 1]
+                seg = all_bits[s:e]
+                if len(seg) <= w:
+                    local_max[i] = float(np.mean(seg)) if len(seg) > 0 else 8.0
+                else:
+                    cs = np.cumsum(np.insert(seg, 0, 0.0))
+                    win_means = (cs[w:] - cs[:-w]) / w
+                    # Combine global mean + max localized surprise window (catches 10-byte injections!)
+                    local_max[i] = 0.5 * float(np.mean(seg)) + 0.5 * float(np.max(win_means))
+
+        return bpb_mat, local_max
+
+
+# ---------------------------------------------------------------------------
+# EntroSketchClassifier (O(N) MDL + Background LLR Calibration + Noise Guard)
+# ---------------------------------------------------------------------------
+
+class EntroSketchClassifier:
+    """
+    Linear-Time Byte/Entropy Context-Sketch Classifier:
+      - O(N) single-pass training, O(L * C) inference (independent of training set size N!).
+      - Accepts raw bytes, raw str, 1D signals, nested JSON/dicts, or tabular matrices!
+      - Automatic Shannon MDL pure-noise detector via exact Leave-One-Out Bit-Gain.
+      - Built-in unsupervised anomaly scoring (`anomaly_score(X)`).
+    """
+
+    def __init__(
+        self,
+        max_order: int = 5,
+        sketch_bits: int = 18,
+        numeric_aware: bool = True,
+        max_bytes: int = 8192,
+        calibrate: bool = True,
+        mdl_z_threshold: float = 2.5,
+    ):
+        self.max_order = max_order
+        self.sketch_bits = sketch_bits
+        self.numeric_aware = numeric_aware
+        self.max_bytes = max_bytes
+        self.calibrate = calibrate
+        self.mdl_z_threshold = mdl_z_threshold
+
+    def _extract_llr_features(
+        self, docs: Sequence[bytes], y_idx_for_loo: Optional[np.ndarray] = None
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Compute background-subtracted multi-order bit-savings features:
+          LLR_{c, k}(x) = bpb_bg_k(x) - bpb_c_k(x)
+        Returns (features (N, C*(K+1)), bpb_bg (N, K+1), bpb_classes (N, C, K+1)).
+        """
+        N = len(docs)
+        C = len(self.classes_)
+        K1 = self.max_order + 1
+        is_loo = y_idx_for_loo is not None
+
+        bpb_bg, _ = self.bg_sketch_.score_docs_bpb(docs, leave_one_out=is_loo)
+        bpb_cls = np.empty((N, C, K1), dtype=np.float64)
+
+        for c in range(C):
+            if is_loo:
+                # Only subtract LOO counts for docs belonging to class c!
+                mask_c = y_idx_for_loo == c
+                idx_c = np.flatnonzero(mask_c)
+                idx_not = np.flatnonzero(~mask_c)
+                if len(idx_c) > 0:
+                    bpb_cls[idx_c, c], _ = self.class_sketches_[c].score_docs_bpb(
+                        [docs[i] for i in idx_c], leave_one_out=True
+                    )
+                if len(idx_not) > 0:
+                    bpb_cls[idx_not, c], _ = self.class_sketches_[c].score_docs_bpb(
+                        [docs[i] for i in idx_not], leave_one_out=False
+                    )
+            else:
+                bpb_cls[:, c], _ = self.class_sketches_[c].score_docs_bpb(docs, leave_one_out=False)
+
+        # Positive LLR = class c compresses this document BETTER than global background!
+        llr = bpb_bg[:, None, :] - bpb_cls  # (N, C, K+1)
+        return llr.reshape(N, C * K1), bpb_bg, bpb_cls
+
+    def fit(self, X: Any, y: np.ndarray) -> "EntroSketchClassifier":
+        y_arr = np.asarray(y)
+        self.classes_, y_idx = np.unique(y_arr, return_inverse=True)
+        C = len(self.classes_)
+        N = len(y_idx)
+
+        self.serializer_ = UniversalByteSerializer(numeric_aware=self.numeric_aware, max_bytes=self.max_bytes)
+        docs = self.serializer_.fit_transform(X)
+
+        self.priors_ = np.bincount(y_idx, minlength=C).astype(np.float64) / max(1, N)
+        self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
+        self.class_sketches_ = []
+        for c in range(C):
+            docs_c = [docs[i] for i in range(N) if y_idx[i] == c]
+            self.class_sketches_.append(ByteContextSketch(self.max_order, self.sketch_bits).update(docs_c))
+
+        # Exact LOO Shannon MDL bit-gain check + multi-order LLR calibration!
+        # Subsample up to 4000 docs if N is huge for fast calibration
+        if N > 4000:
+            rng = np.random.default_rng(42)
+            cal_idx = rng.choice(N, size=4000, replace=False)
+            cal_docs = [docs[i] for i in cal_idx]
+            cal_y = y_idx[cal_idx]
+        else:
+            cal_docs = docs
+            cal_y = y_idx
+
+        X_llr, bpb_bg, bpb_cls = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
+
+        # Unbiased Empirical Mutual Information Bit-Gain (LOO):
+        # Compare true class bpb against mean of OTHER classes (equal sample size N/C, eliminates small-N bias!)
+        true_bpb = bpb_cls[np.arange(len(cal_y)), cal_y, :]  # (N_cal, K+1)
+        sum_all_bpb = np.sum(bpb_cls, axis=1)  # (N_cal, K+1)
+        other_mean_bpb = (sum_all_bpb - true_bpb) / max(1, C - 1)
+        gains_per_order = other_mean_bpb - true_bpb  # Positive iff true class compresses better than other classes!
+        order_means = np.mean(gains_per_order, axis=0)
+        order_ses = np.std(gains_per_order, axis=0) / math.sqrt(len(cal_y)) + 1e-12
+        order_zs = order_means / order_ses
+
+        self.mdl_bit_gain_ = float(np.max(order_means))
+        self.mdl_z_score_ = float(np.max(order_zs))
+        self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
+        self.signal_detected_ = bool(self.mdl_bit_gain_ > 1e-4 and self.mdl_z_score_ > self.mdl_z_threshold)
+
+        self.calibrator_: Optional[LogisticRegression] = None
+        if self.calibrate and self.signal_detected_:
+            self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
+            self.calibrator_.fit(X_llr, cal_y)
+
+        return self
+
+    def partial_fit(self, X_new: Any, y_new: np.ndarray) -> "EntroSketchClassifier":
+        """True O(bytes) streaming update of background and per-class sketches!"""
+        docs = self.serializer_.transform(X_new)
+        class_to_idx = {c: i for i, c in enumerate(self.classes_)}
+        y_idx = np.array([class_to_idx[v] for v in np.asarray(y_new)], dtype=int)
+        self.bg_sketch_.update(docs)
+        for c in range(len(self.classes_)):
+            docs_c = [docs[i] for i in range(len(docs)) if y_idx[i] == c]
+            if docs_c:
+                self.class_sketches_[c].update(docs_c)
+        return self
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        docs = self.serializer_.transform(X)
+        N = len(docs)
+        if not self.signal_detected_:
+            # Pure-noise guard: return exact class priors (zero overfitting!)
+            return np.tile(self.priors_, (N, 1))
+
+        X_llr, _, bpb_cls = self._extract_llr_features(docs, y_idx_for_loo=None)
+        if self.calibrator_ is not None:
+            return self.calibrator_.predict_proba(X_llr)
+
+        # Pure uncalibrated MDL softmax over highest-order bits
+        scores = -bpb_cls[:, :, -1] + np.log2(np.clip(self.priors_, 1e-9, 1.0))[None, :]
+        scores -= np.max(scores, axis=1, keepdims=True)
+        ex = np.exp(np.clip(scores * 2.0, -40.0, 40.0))
+        return ex / np.sum(ex, axis=1, keepdims=True)
+
+    def predict(self, X: Any) -> np.ndarray:
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
+    def anomaly_score(self, X: Any, window_size: int = 16) -> np.ndarray:
+        """Unsupervised anomaly score = combined global + localized surprise Bits-Per-Byte!"""
+        docs = self.serializer_.transform(X)
+        _, local_score = self.bg_sketch_.score_docs_bpb(docs, leave_one_out=False, return_local_max=True, window_size=window_size)
+        assert local_score is not None
+        return local_score
+
+
+class EntroSketchAnomalyDetector:
+    """Unsupervised O(N) byte/entropy anomaly detector (fit ONLY on normal records!)."""
+
+    def __init__(self, max_order: int = 5, sketch_bits: int = 18, numeric_aware: bool = True, window_size: int = 16):
+        self.max_order = max_order
+        self.sketch_bits = sketch_bits
+        self.numeric_aware = numeric_aware
+        self.window_size = window_size
+
+    def fit(self, X_normal: Any) -> "EntroSketchAnomalyDetector":
+        self.serializer_ = UniversalByteSerializer(numeric_aware=self.numeric_aware)
+        docs = self.serializer_.fit_transform(X_normal)
+        self.sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
+        # Estimate normal LOO BPB distribution for calibrated z-score threshold
+        _, scores_loo = self.sketch_.score_docs_bpb(
+            docs[: min(len(docs), 2000)], leave_one_out=True, return_local_max=True, window_size=self.window_size
+        )
+        assert scores_loo is not None
+        self.normal_mean_bpb_ = float(np.mean(scores_loo))
+        self.normal_std_bpb_ = float(np.std(scores_loo)) + 1e-6
+        return self
+
+    def score_samples(self, X: Any) -> np.ndarray:
+        """Higher score = MORE anomalous (higher surprise Bits-Per-Byte!)."""
+        docs = self.serializer_.transform(X)
+        _, scores = self.sketch_.score_docs_bpb(docs, leave_one_out=False, return_local_max=True, window_size=self.window_size)
+        assert scores is not None
+        return scores

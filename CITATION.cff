@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "EntroSketch: Linear-Time Byte-Stream Learning and Anomaly Detection via Multi-Order Entropy Context Sketches"
+message: "If you use this technical report, algorithm, or benchmark code, please cite it using the metadata below."
+type: software
+authors:
+  - family-names: "Alfarisi"
+    given-names: "Raditya"
+    affiliation: "Independent Researcher"
+version: "1.0.0"
+date-released: "2026-12-26"
+license: "MIT"
+keywords:
+  - compression-based-learning
+  - count-min-sketch
+  - prediction-by-partial-matching
+  - minimum-description-length
+  - anomaly-detection
+abstract: >-
+  EntroSketch is a linear-time O(N), fixed-memory byte-stream classifier and
+  unsupervised anomaly detector built on 2-Hash Count-Min Multi-Order PPM sketches,
+  document-level Leave-One-Out MDL calibration, Dual-Grid Quantile byte coding, and
+  localized sliding-window surprise scoring.

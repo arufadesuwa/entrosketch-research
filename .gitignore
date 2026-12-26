@@ -1,0 +1,29 @@
+# Notebooks & editor artifacts (never commit notebooks!)
+*.ipynb
+.ipynb_checkpoints/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Python & model caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Auto-downloaded benchmark datasets
+data/
+*.pkl
+*.pkz
+
+# LaTeX build intermediates
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.loa
