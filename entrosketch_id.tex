@@ -313,7 +313,7 @@ Algoritma~\ref{alg:entrosketch} merangkum urutan pelatihan optimal-memori, dan T
 
 \begin{table}[t]
 \centering
-\caption{Perbandingan kompleksitas \texttt{gzip+kNN} berpasangan \cite{jiang2023gzip} melawan \textbf{EntroSketch} ($N$: dokumen latih, $N_{\mathrm{te}}$: dokumen uji, $\bar{L}$: rerata \emph{byte}/dokumen, $C$: jumlah kelas, $K$: orde maksimum, $M=2^b$: ukuran tabel sketsa).}
+\caption{Perbandingan kompleksitas \texttt{gzip+kNN} berpasangan \cite{jiang2023gzip} melawan \textbf{EntroSketch} ($N$: dokumen latih, $N_{\mathrm{te}}$: dokumen uji, $\bar{L}$: rerata \emph{byte}/dokumen, $C$: jumlah kelas, $K$: orde maksimum, $M=2^b$: ukuran tabel sketsa). Waktu latih menunjukkan akumulasi sketsa satu lintasan $O(N\bar{L}K)$ yang mendominasi saat $N \to \infty$; uji Split-Sample MDL dan kalibrasi LOO menambahkan suku berpagar $O(\min(N, 4000)\cdot C \cdot \bar{L} \cdot K)$ (untuk $C$ moderat).}
 \label{tab:complexity}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llll@{}}

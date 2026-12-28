@@ -307,7 +307,7 @@ Algorithm~\ref{alg:entrosketch} summarizes the memory-optimal training order, an
 
 \begin{table}[t]
 \centering
-\caption{Complexity comparison between pairwise \texttt{gzip+kNN} \cite{jiang2023gzip} and \textbf{EntroSketch} ($N$: training docs, $N_{\mathrm{te}}$: test docs, $\bar{L}$: avg.\ bytes/doc, $C$: classes, $K$: max context order, $M=2^b$: sketch table size).}
+\caption{Complexity comparison between pairwise \texttt{gzip+kNN} \cite{jiang2023gzip} and \textbf{EntroSketch} ($N$: training docs, $N_{\mathrm{te}}$: test docs, $\bar{L}$: avg.\ bytes/doc, $C$: classes, $K$: max context order, $M=2^b$: sketch table size). Training time shows the $O(N\bar{L}K)$ single-pass sketch accumulation dominating as $N \to \infty$; Split-Sample MDL and LOO calibration add a bounded $O(\min(N, 4000)\cdot C \cdot \bar{L} \cdot K)$ term (for moderate $C$).}
 \label{tab:complexity}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llll@{}}
