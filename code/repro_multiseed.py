@@ -27,7 +27,7 @@ from entrosketch import EntroSketchAnomalyDetector, EntroSketchClassifier
 
 def run_multi_seed_verification(seeds: List[int]) -> None:
     print(f"=== EntroSketch Multi-Seed Statistical Verification (seeds={seeds}) ===")
-    bin_accs, sig_accs, anom_aucs = [], [], []
+    bin_accs, sig_accs, anom_aucs, lm_aucs = [], [], [], []
     noise_bal_flags, noise_bal_zs = [], []
     noise_imb_flags, noise_imb_zs = [], []
 
@@ -45,6 +45,10 @@ def run_multi_seed_verification(seeds: List[int]) -> None:
         norm_tr, test_docs, y_anom = be.make_http_anomaly_logs(seed=s)
         det = EntroSketchAnomalyDetector(max_order=5, sketch_bits=17, window_size=16).fit(norm_tr)
         anom_aucs.append(float(roc_auc_score(y_anom, det.score_samples(test_docs))))
+
+        lm_tr, lm_te, y_lm = be.make_length_matched_http_anomaly_logs(seed=s)
+        det_lm = EntroSketchAnomalyDetector(max_order=5, sketch_bits=17, window_size=16).fit(lm_tr)
+        lm_aucs.append(float(roc_auc_score(y_lm, det_lm.score_samples(lm_te))))
 
         rng = np.random.default_rng(1000 + s)
         docs_n = [rng.integers(0, 256, size=64, dtype=np.uint8).tobytes() for _ in range(1000)]
@@ -65,6 +69,7 @@ def run_multi_seed_verification(seeds: List[int]) -> None:
     print(f"Raw Binary Protocols (K=4,b=17): {np.mean(bin_accs):.4f} +/- {np.std(bin_accs):.4f} | per-seed={[round(v, 4) for v in bin_accs]}")
     print(f"1D Waveforms         (K=4,b=17): {np.mean(sig_accs):.4f} +/- {np.std(sig_accs):.4f} | per-seed={[round(v, 4) for v in sig_accs]}")
     print(f"HTTP/JSON Anomalies  (K=5,b=17): {np.mean(anom_aucs):.4f} +/- {np.std(anom_aucs):.4f} | per-seed={[round(v, 4) for v in anom_aucs]}")
+    print(f"HTTP Length-Matched  (K=5,b=17): {np.mean(lm_aucs):.4f} +/- {np.std(lm_aucs):.4f} | per-seed={[round(v, 4) for v in lm_aucs]}")
     print(f"Pure-Noise Balanced (50/50)    : signal_detected={noise_bal_flags} | z={noise_bal_zs}")
     print(f"Pure-Noise Imbalanced (90/10)  : signal_detected={noise_imb_flags} | z={noise_imb_zs}")
 

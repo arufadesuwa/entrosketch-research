@@ -18,5 +18,6 @@ keywords:
 abstract: >-
   EntroSketch is a linear-time O(N), fixed-memory byte-stream classifier and
   unsupervised anomaly detector built on 2-Hash Count-Min Multi-Order PPM sketches,
-  document-level Leave-One-Out MDL calibration, Dual-Grid Quantile byte coding, and
-  localized sliding-window surprise scoring.
+  exact per-table 2-hash document LOO calibration, exact Student-t Welch-Satterthwaite
+  Split-Sample MDL pure-noise screening, globally disjoint Dual-Grid Quantile tile
+  coding, and localized sliding-window surprise scoring.

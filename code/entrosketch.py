@@ -33,19 +33,68 @@ _M3 = np.uint64(0x94D049BB133111EB)
 _BASE = np.uint64(263)
 
 
+def _betainc_reg(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta I_x(a, b) via Lentz continued fraction (~1e-14)."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    if x > (a + 1.0) / (a + b + 2.0):
+        return 1.0 - _betainc_reg(b, a, 1.0 - x)
+    lbeta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+    front = math.exp(a * math.log(x) + b * math.log(1.0 - x) - lbeta) / a
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c = 1.0
+    d0 = 1.0 - qab * x / qap
+    d = 1.0 / (math.copysign(max(abs(d0), 1e-30), d0) if d0 != 0.0 else 1e-30)
+    h = d
+    for m in range(1, 101):
+        m2 = 2.0 * m
+        aa1 = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa1 * d
+        if abs(d) < 1e-30:
+            d = 1e-30
+        c = 1.0 + aa1 / c
+        if abs(c) < 1e-30:
+            c = 1e-30
+        d = 1.0 / d
+        h *= d * c
+        aa2 = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa2 * d
+        if abs(d) < 1e-30:
+            d = 1e-30
+        c = 1.0 + aa2 / c
+        if abs(c) < 1e-30:
+            c = 1e-30
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-14:
+            break
+    return min(1.0, max(0.0, front * h))
+
+
 def _student_t_crit(z: float, df: float) -> float:
-    """Cornish-Fisher 4-term Student-t critical value matching upper-tail alpha = 1 - Phi(z)."""
-    nu = max(4.0, float(df))
-    z2 = z * z
-    z3 = z2 * z
-    z5 = z3 * z2
-    z7 = z5 * z2
-    return (
-        z
-        + (z3 + z) / (4.0 * nu)
-        + (5.0 * z5 + 16.0 * z3 + 3.0 * z) / (96.0 * nu * nu)
-        + (3.0 * z7 + 19.0 * z5 + 17.0 * z3 - 15.0 * z) / (384.0 * nu * nu * nu)
-    )
+    """Exact Student-t upper-tail critical value t_{1 - alpha, df} where alpha = 1 - Phi(z)."""
+    if z <= 0.0:
+        return 0.0
+    nu = max(1.0, float(df))
+    if nu > 1e7:
+        return float(z)
+    alpha = min(0.499999, max(1e-15, 0.5 * math.erfc(z / math.sqrt(2.0))))
+    a = 0.5 * nu
+    lo = float(z)
+    hi = max(16.0, float(z) * 4.0)
+    while 0.5 * _betainc_reg(a, 0.5, nu / (nu + hi * hi)) > alpha and hi < 1e12:
+        lo = hi
+        hi *= 2.0
+    for _ in range(56):
+        mid = 0.5 * (lo + hi)
+        if 0.5 * _betainc_reg(a, 0.5, nu / (nu + mid * mid)) > alpha:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
 
 
 def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
@@ -61,10 +110,11 @@ def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
 
 class NumericQuantileByteCodec:
     """
-    Maps continuous numbers into an 11-byte Dual-Grid hierarchical byte stream (2-byte column tags,
-    9,216 unique tags):
-      - Grid A (6 bytes): [0x1E, tag1_hi, tag1_lo, coarse(6), medium(18), fine(64)]
-      - Grid B (5 bytes, half-bin shifted): [0x1F, tag2_hi, tag2_lo, coarse(6), medium(18)]
+    Maps continuous numbers into a 9-byte (P <= 48) or 11-byte (P > 48) Dual-Grid hierarchical
+    byte stream with globally disjoint Grid A (0x20..0x4F) vs Grid B (0x50..0x7F) column tags
+    (up to 4,608 unique collision-free columns):
+      - Grid A (5 or 6 bytes): [0x1E, tag1, coarse(6), medium(18), fine(64)]
+      - Grid B (4 or 5 bytes, half-bin shifted): [0x1F, tag2, coarse(6), medium(18)]
     Nearby numbers (e.g. 99.9 vs 100.0) share coarse AND medium bytes across BOTH grids so a
     multi-order byte context model naturally preserves continuous distance & outlier invariance!
     """
@@ -100,22 +150,23 @@ class NumericQuantileByteCodec:
         f_a = int(min(63, u * 64.0))
         c_b = int(min(6, u * 6.0 + 0.5))
         m_b = int(min(18, u * 18.0 + 0.5))
-        # Adaptive column tag width: 1 byte when <= 96 numeric keys (9 B/feature),
-        # automatically widening to 2 bytes (9,216 unique tags, 11 B/feature) when > 96 keys!
+        # Strictly disjoint Grid A (0x20..0x4F) vs Grid B (0x50..0x7F) column tags:
+        # 1 byte when P <= 48 (9 B/feature); 2 bytes when P > 48 (4,608 unique tags, 11 B/feature)!
         if not wide_tag:
-            t1 = 0x20 + (key_tag % 96)
-            t2 = 0x20 + ((key_tag * 7 + 13) % 96)
+            rem = key_tag % 48
+            t1 = 0x20 + rem
+            t2 = 0x50 + rem
             return bytes([
                 0x1E, t1, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
                 0x1F, t2, 0x88 + c_b, 0xA4 + m_b,
             ])
-        idx1 = key_tag % (96 * 96)
-        idx2 = (key_tag * 7 + 13) % (96 * 96)
-        t1_hi, t1_lo = 0x20 + (idx1 // 96), 0x20 + (idx1 % 96)
-        t2_hi, t2_lo = 0x20 + (idx2 // 96), 0x20 + (idx2 % 96)
+        idx = key_tag % (96 * 48)
+        t_hi = 0x20 + (idx // 48)
+        rem = idx % 48
+        t1_lo, t2_lo = 0x20 + rem, 0x50 + rem
         return bytes([
-            0x1E, t1_hi, t1_lo, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
-            0x1F, t2_hi, t2_lo, 0x88 + c_b, 0xA4 + m_b,
+            0x1E, t_hi, t1_lo, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
+            0x1F, t_hi, t2_lo, 0x88 + c_b, 0xA4 + m_b,
         ])
 
 
@@ -189,7 +240,7 @@ class UniversalByteSerializer:
                 return
             if self.numeric_aware and prefix in self.codecs_:
                 kid = self._get_key_id(prefix)
-                parts.append(self.codecs_[prefix].encode_scalar(fv, kid, wide_tag=(len(self.codecs_) > 96)))
+                parts.append(self.codecs_[prefix].encode_scalar(fv, kid, wide_tag=(len(self.codecs_) > 48)))
             else:
                 parts.append(f"\x1c{prefix}={fv:.4g}".encode("utf-8"))
         elif isinstance(obj, bytes):
@@ -244,10 +295,11 @@ class UniversalByteSerializer:
                 f_a = np.minimum(63, (u_mat * 64.0).astype(np.int32)) + 0xB0
                 c_b = np.minimum(6, (u_mat * 6.0 + 0.5).astype(np.int32)) + 0x88
                 m_b = np.minimum(18, (u_mat * 18.0 + 0.5).astype(np.int32)) + 0xA4
-                if P <= 96:
+                if P <= 48:
                     buf = np.empty((N, P, 9), dtype=np.uint8)
-                    tags1 = np.array([0x20 + (j % 96) for j in range(P)], dtype=np.uint8)
-                    tags2 = np.array([0x20 + ((j * 7 + 13) % 96) for j in range(P)], dtype=np.uint8)
+                    rems = np.array([j % 48 for j in range(P)], dtype=np.uint8)
+                    tags1 = 0x20 + rems
+                    tags2 = 0x50 + rems
                     buf[:, :, 0] = 0x1E
                     buf[:, :, 1] = tags1[None, :]
                     buf[:, :, 2] = c_a
@@ -260,20 +312,19 @@ class UniversalByteSerializer:
                     flat = buf.reshape(N, P * 9)
                 else:
                     buf = np.empty((N, P, 11), dtype=np.uint8)
-                    idx1 = np.array([j % (96 * 96) for j in range(P)], dtype=np.int32)
-                    idx2 = np.array([(j * 7 + 13) % (96 * 96) for j in range(P)], dtype=np.int32)
-                    t1_hi = (0x20 + (idx1 // 96)).astype(np.uint8)
-                    t1_lo = (0x20 + (idx1 % 96)).astype(np.uint8)
-                    t2_hi = (0x20 + (idx2 // 96)).astype(np.uint8)
-                    t2_lo = (0x20 + (idx2 % 96)).astype(np.uint8)
+                    idx = np.array([j % (96 * 48) for j in range(P)], dtype=np.int32)
+                    t_hi = (0x20 + (idx // 48)).astype(np.uint8)
+                    rems = (idx % 48).astype(np.uint8)
+                    t1_lo = 0x20 + rems
+                    t2_lo = 0x50 + rems
                     buf[:, :, 0] = 0x1E
-                    buf[:, :, 1] = t1_hi[None, :]
+                    buf[:, :, 1] = t_hi[None, :]
                     buf[:, :, 2] = t1_lo[None, :]
                     buf[:, :, 3] = c_a
                     buf[:, :, 4] = m_a
                     buf[:, :, 5] = f_a
                     buf[:, :, 6] = 0x1F
-                    buf[:, :, 7] = t2_hi[None, :]
+                    buf[:, :, 7] = t_hi[None, :]
                     buf[:, :, 8] = t2_lo[None, :]
                     buf[:, :, 9] = c_b
                     buf[:, :, 10] = m_b
@@ -629,17 +680,16 @@ class EntroSketchClassifier:
         self.class_sketches_ = []
         self.calibrator_: Optional[LogisticRegression] = None
 
-        if C < 2 or n_min < 10:
+        self.bg_sketch_: Optional[ByteContextSketch] = None
+        if C < 2 or n_min < 18:
             self.mdl_bit_gain_ = 0.0
             self.mdl_z_score_ = 0.0
-            self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
-            bpb_bg_sub, _ = self.bg_sketch_.score_docs_bpb(docs[: min(N, 512)], leave_one_out=False)
-            self.mean_bg_bpb_ = float(np.mean(bpb_bg_sub[:, -1])) if len(bpb_bg_sub) else 8.0
+            self.mean_bg_bpb_ = 8.0
             self.signal_detected_ = False
             return self
 
         rng_mdl = np.random.default_rng(42)
-        m_half = min(n_min // 2, max(5, 2000 // C))
+        m_half = min(n_min // 2, max(9, 2000 // C))
         val_docs: List[bytes] = []
         val_y_list: List[int] = []
         half_sketches: List[ByteContextSketch] = []
@@ -689,12 +739,12 @@ class EntroSketchClassifier:
         self.mdl_z_score_ = float(np.max(order_zs))
         self.signal_detected_ = bool(np.any(order_pass))
 
-        # Step 2: Allocate full sketches ONLY after half-sketches are freed!
-        self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
         if not self.signal_detected_:
-            bpb_bg_sub, _ = self.bg_sketch_.score_docs_bpb(docs[: min(N, 512)], leave_one_out=False)
-            self.mean_bg_bpb_ = float(np.mean(bpb_bg_sub[:, -1])) if len(bpb_bg_sub) else 8.0
+            self.mean_bg_bpb_ = 8.0
             return self
+
+        # Step 2: Allocate full sketches ONLY when signal is detected (after half-sketches freed!)
+        self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
 
         for c in range(C):
             docs_c = [docs[i] for i in range(N) if y_idx[i] == c]
@@ -723,7 +773,8 @@ class EntroSketchClassifier:
         docs = self.serializer_.transform(X_new)
         class_to_idx = {c: i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_to_idx[v] for v in np.asarray(y_new)], dtype=int)
-        self.bg_sketch_.update(docs)
+        if self.bg_sketch_ is not None:
+            self.bg_sketch_.update(docs)
         for c in range(len(self.class_sketches_)):
             docs_c = [docs[i] for i in range(len(docs)) if y_idx[i] == c]
             if docs_c:
@@ -753,6 +804,8 @@ class EntroSketchClassifier:
     def anomaly_score(self, X: Any, window_size: int = 16) -> np.ndarray:
         """Unsupervised anomaly score = combined global + localized surprise Bits-Per-Byte!"""
         docs = self.serializer_.transform(X)
+        if self.bg_sketch_ is None:
+            return np.full(len(docs), 8.0, dtype=np.float64)
         _, local_score = self.bg_sketch_.score_docs_bpb(docs, leave_one_out=False, return_local_max=True, window_size=window_size)
         assert local_score is not None
         return local_score
