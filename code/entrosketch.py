@@ -111,12 +111,14 @@ def _mix64(x: np.ndarray, seed: np.uint64) -> np.ndarray:
 class NumericQuantileByteCodec:
     """
     Maps continuous numbers into a 9-byte (P <= 48) or 11-byte (P > 48) Dual-Grid hierarchical
-    byte stream with globally disjoint Grid A (0x20..0x4F) vs Grid B (0x50..0x7F) column tags
-    (up to 4,608 unique collision-free columns):
-      - Grid A (5 or 6 bytes): [0x1E, tag1, coarse(6), medium(18), fine(64)]
-      - Grid B (4 or 5 bytes, half-bin shifted): [0x1F, tag2, coarse(6), medium(18)]
-    Nearby numbers (e.g. 99.9 vs 100.0) share coarse AND medium bytes across BOTH grids so a
-    multi-order byte context model naturally preserves continuous distance & outlier invariance!
+    byte stream partitioning {0x01..0xFF} into 10 pairwise-disjoint role intervals across all
+    orders k >= 0 (up to 43 * 48 = 2,064 unique collision-free columns):
+      - t_hi (P > 48): [0x01..0x1D] U [0xF2..0xFF] (43 bytes)
+      - Markers      : 0x1E (Grid A), 0x1F (Grid B)
+      - t_1 / t_{1,lo}: [0x20..0x4F] (48 bytes) | t_2 / t_{2,lo}: [0x50..0x7F] (48 bytes)
+      - Coarse       : [0x80..0x85] (Grid A, 6) | [0x86..0x8C] (Grid B, 7)
+      - Medium       : [0x8D..0x9E] (Grid A, 18)| [0x9F..0xB1] (Grid B, 19)
+      - Fine         : [0xB2..0xF1] (Grid A, 64)
     """
 
     def __init__(self, n_knots: int = 64):
@@ -144,29 +146,25 @@ class NumericQuantileByteCodec:
 
     def encode_scalar(self, val: float, key_tag: int, wide_tag: bool = False) -> bytes:
         u = float(np.interp(val, self.xs_, self.ps_)) if math.isfinite(val) else 0.5
-        # Disjoint byte namespaces so coarse/medium/fine levels never alias each other!
+        # Exact 10-way disjoint partition of 0x01..0xFF across all orders k >= 0!
         c_a = int(min(5, u * 6.0))
         m_a = int(min(17, u * 18.0))
         f_a = int(min(63, u * 64.0))
         c_b = int(min(6, u * 6.0 + 0.5))
         m_b = int(min(18, u * 18.0 + 0.5))
-        # Strictly disjoint Grid A (0x20..0x4F) vs Grid B (0x50..0x7F) column tags:
-        # 1 byte when P <= 48 (9 B/feature); 2 bytes when P > 48 (4,608 unique tags, 11 B/feature)!
         if not wide_tag:
             rem = key_tag % 48
-            t1 = 0x20 + rem
-            t2 = 0x50 + rem
             return bytes([
-                0x1E, t1, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
-                0x1F, t2, 0x88 + c_b, 0xA4 + m_b,
+                0x1E, 0x20 + rem, 0x80 + c_a, 0x8D + m_a, 0xB2 + f_a,
+                0x1F, 0x50 + rem, 0x86 + c_b, 0x9F + m_b,
             ])
-        idx = key_tag % (96 * 48)
-        t_hi = 0x20 + (idx // 48)
+        idx = key_tag % (43 * 48)
+        h = idx // 48
+        t_hi = (0x01 + h) if h < 29 else (0xF2 + (h - 29))
         rem = idx % 48
-        t1_lo, t2_lo = 0x20 + rem, 0x50 + rem
         return bytes([
-            0x1E, t_hi, t1_lo, 0x80 + c_a, 0x90 + m_a, 0xB0 + f_a,
-            0x1F, t_hi, t2_lo, 0x88 + c_b, 0xA4 + m_b,
+            0x1E, t_hi, 0x20 + rem, 0x80 + c_a, 0x8D + m_a, 0xB2 + f_a,
+            0x1F, t_hi, 0x50 + rem, 0x86 + c_b, 0x9F + m_b,
         ])
 
 
