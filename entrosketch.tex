@@ -59,11 +59,11 @@ via Multi-Order Entropy Context Sketches}}
 \maketitle
 
 \begin{abstract}
-Compression-based machine learning---exemplified by Normalized Compression Distance with $k$-Nearest Neighbors (\texttt{gzip+kNN})---provides a schema-free, tokenizer-free paradigm for raw text and binary streams, yet suffers from quadratic $O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$ inference scaling, metric blindness to continuous numbers, saturation under high-entropy session tokens, and lack of calibrated pure-noise rejection.
+Per-class linear-time $O(N)$ compression classifiers date back to early PPM language models and modern dictionary compressors, yet fixed-memory streaming byte sketches still face three unsolved practical bottlenecks: (i) leakage-free multi-order calibration without holding out data or breaking sketch linearity; (ii) calibrated finite-sample pure-noise rejection invariant to both extreme class imbalance and Count-Min probability non-normalization; and (iii) sketch saturation from high-entropy random tokens (session IDs, UUIDs) on unparsed wire traffic without brittle protocol regexes.
 
-We present \textbf{EntroSketch}, a linear-time $O(N)$ byte/entropy learner with $N$-independent $O((C{+}1)KM)$ sketch memory and incremental \texttt{partial\_fit} sketch ingestion. EntroSketch integrates five components: (1) a vectorized \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} with single-pass $O(\text{bytes})$ sketch accumulation and $O(L \cdot C)$ inference; (2) \emph{exact per-table 2-hash document LOO} for multi-order LLR calibration, preceded by a memory-optimal \emph{Size-Matched Split-Sample MDL} pure-noise guard with exact Student-$t$ Welch--Satterthwaite calibration whose null expectation is identically zero regardless of class imbalance or Count-Min non-normalization; (3) an alias-free \emph{Dual-Grid Multi-Resolution Quantile Byte Codec} (plus delta-bytes for 1D waveforms); (4) \emph{zero-regex Context-Triggered Entropy Masking} learned purely from normal conditional Shannon entropy to prevent Count-Min saturation from random session/UUID tokens without masking out-of-context payloads; and (5) unsupervised global+localized surprise anomaly detection with smooth \emph{Log-Sum-Exp} window pooling to mitigate heterogeneous-length bias.
+We present \textbf{EntroSketch}, a fixed-memory $O((C{+}1)KM)$ streaming byte/entropy learner with $O(1)$-per-byte incremental \texttt{partial\_fit} updates and $O(L \cdot C)$ inference independent of stream length $N$. EntroSketch contributes three core mechanisms plus a best-effort numeric adapter: (1) an additive \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} enabling \emph{exact per-table 2-hash document LOO} subtraction before $\min$ (impossible under non-linear conservative-update sketches) for leakage-free multi-order LLR calibration; (2) a memory-optimal \emph{Size-Matched Split-Sample MDL} pure-noise guard (Theorem~\ref{prop:mdl}) with exact Student-$t$ Welch--Satterthwaite calibration whose null expectation is identically zero regardless of class imbalance or Count-Min non-normalization ($\sum_b P_k \neq 1$); (3) \emph{zero-regex Context-Triggered Entropy Masking} learned strictly from normal conditional Shannon entropy, paired with global+localized \emph{Log-Sum-Exp} window anomaly scoring; and (4) best-effort \emph{10-way disjoint Dual-Grid Quantile} and \emph{delta-byte} codecs for mixed numeric/1D streams.
 
-Across a unified Python/NumPy and pure-Rust engine (4-decimal parity on all six canonical tasks; \textbf{2.4$\times$--6.2$\times$} fit and \textbf{5.3$\times$--17.3$\times$} inference speedups), EntroSketch achieves \textbf{70.61\%} on full \textbf{20-class 20 Newsgroups} ($N=18{,}846$, $b=17$, 210\,MiB; 70.31\% in 105\,MiB at $b=16$)---beating $O(N)$ per-class \texttt{zlib(zdict)} (42.70\%) by $+27.91\%$ and tuned \texttt{HashingVectorizer+SGD} (65.94\%) by $+4.67\%$ while fitting $2.3\times$ faster than \texttt{WordTFIDF+LogReg} (72.07\%)---and \textbf{87.87\% $\pm$ 0.49\%} (5-seed) on 6-class 20 Newsgroups (retaining 87.25\% $\pm$ 0.85\% in 35\,MiB). On real \textbf{CSIC~2010 HTTP} wire bytes, it scores \textbf{97.04\%} supervised (beating tuned \texttt{HashVec+SGD} 95.28\% and per-class \texttt{zlib(zdict)} 78.04\%), climbs monotonically via history-free \texttt{partial\_fit} ($89.8\% \to 96.1\%$), and reaches \textbf{0.9616--0.9632 ROC-AUC} unsupervised across 61,065 unmodified requests using zero-regex context-triggered masking (15\,MiB RAM, 33.8\,$\mu$s/req; \textbf{1.0000} AUC on adversarial Base64/in-cookie SQLi probes, beating \texttt{zlib(zdict)} 0.8731 and exact Markov-5 0.9276). Real-data permuted-label FWER audits over 1,000 heavy-tailed 20 Newsgroups and CSIC~2010 trials yield \textbf{1/1,000 FP (0.10\%, 95\% CI $\le 0.56\%$)}, plus \textbf{0/1,000 FP} on synthetic controls. We openly document tabular GBDT gaps (2.6--5.1\%), per-class RAM scaling for $C \ge 50$, imbalanced weak-signal power trade-offs, delta-byte amplitude/phase loss on UCR \texttt{ECG5000}, and non-local XOR limits.
+Across a unified Python/NumPy and pure-Rust engine (4-decimal parity on all six canonical tasks; \textbf{2.4$\times$--6.2$\times$} fit and \textbf{5.3$\times$--17.3$\times$} inference speedups), EntroSketch achieves \textbf{70.61\%} on full \textbf{20-class 20 Newsgroups} ($N=18{,}846$, $b=17$, 210\,MiB; 70.31\% in 105\,MiB at $b=16$)---beating $O(N)$ per-class \texttt{zlib(zdict)} (42.70\%) by $+27.91\%$ and tuned \texttt{HashingVectorizer+SGD} (65.94\%) by $+4.67\%$ while fitting $2.3\times$ faster than \texttt{WordTFIDF+LogReg} (72.07\%)---and \textbf{87.87\% $\pm$ 0.49\%} (5-seed) on 6-class 20 Newsgroups (87.25\% $\pm$ 0.85\% in 35\,MiB). On real \textbf{CSIC~2010 HTTP} wire bytes, it scores \textbf{97.04\%} supervised, climbs monotonically via history-free \texttt{partial\_fit} ($89.8\% \to 96.1\%$), and reaches \textbf{0.9616--0.9632 ROC-AUC} unsupervised across 61,065 unmodified requests via zero-regex context masking (15\,MiB RAM, 33.8\,$\mu$s/req; \textbf{1.0000} AUC on adversarial Base64 and in-cookie SQLi probes, beating \texttt{zlib(zdict)} 0.8731 and exact Markov-5 0.9276). Real-data permuted-label FWER audits over 1,000 heavy-tailed trials yield \textbf{1/1,000 FP (0.10\%, 95\% CI $\le 0.56\%$)}, plus \textbf{0/1,000 FP} on synthetic controls. Honest tabular GBDT gaps (2.6--5.1\%), $C \ge 50$ RAM scaling, UCR \texttt{ECG5000} delta-byte losses, and non-local XOR limits are openly documented.
 \end{abstract}
 
 % ============================================================================
@@ -73,22 +73,21 @@ Across a unified Python/NumPy and pure-Rust engine (4-decimal parity on all six 
 
 A wide class of operational data---unstructured emails, server logs, HTTP wire traffic, binary network protocols, and streaming sensor waveforms---arrives naturally as variable-length byte sequences rather than fixed-column tables. Standard machine learning pipelines impose brittle preprocessing (protocol parsers, regex sanitizers, tokenizers, fixed vocabularies) before learning can begin.
 
-Information-theoretic compression-based learning bypasses schema engineering by exploiting Shannon's source coding principle \cite{rissanen1978mdl,cilibrasi2005ncd}: instances generated by the same underlying source share statistical regularities and compress jointly into fewer bits. Jiang et al.\ \cite{jiang2023gzip} revitalized this paradigm by demonstrating strong low-resource text classification with \texttt{gzip+kNN}. Yet classical compression learners face four practical obstacles:
+Information-theoretic compression-based learning bypasses schema engineering via Shannon's source coding principle \cite{rissanen1978mdl,cilibrasi2005ncd}. Linear-time $O(N)$ per-class compression classifiers have a long lineage---from early PPM and approximate-MDL models \cite{frank2000ppm,teahan2003ppm,marton2005compression,bratko2006spam} to recent dictionary- and byte-$n$-gram systems \cite{kasturi2021zest,zhang2021bytesteady,mao2025lftc}---alongside pairwise Normalized Compression Distance (\texttt{gzip+kNN} \cite{jiang2023gzip}). However, deploying a \emph{fixed-memory, strictly streaming} byte-level learner in production still runs into four unresolved bottlenecks:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{Scaling vs.\ expressivity trade-off:} Pairwise NCD (\texttt{gzip+kNN}) scales quadratically as $O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$, whereas fast $O(N)$ per-class dictionary compressors (\texttt{zlib(zdict)}) lose discriminative calibration across multi-order contexts (scoring only 42.7\% on full 20-class 20 Newsgroups and 78.0\% on CSIC~2010 HTTP in Section~\ref{sec:exp}).
-    \item \textbf{Metric blindness on continuous numbers:} Standard byte compressors treat \texttt{"99.9"} and \texttt{"100.0"} as unrelated byte strings, degrading performance on numeric or mixed records.
-    \item \textbf{High-entropy token saturation on real traffic:} Real wire protocols embed random high-entropy tokens (session IDs, UUIDs, CSRF tokens) that flood fixed-memory $n$-gram tables and generate false localized anomaly spikes unless handled without protocol-specific regexes.
-    \item \textbf{Missing calibrated pure-noise rejection:} Compression classifiers lack an imbalance- and collision-invariant finite-sample test for zero mutual information ($I(X; Y)=0$).
+    \item \textbf{Fixed-memory calibration without dictionary rebuilds or leakage:} Pairwise NCD scales quadratically ($O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$), per-class dictionary compressors (\texttt{zlib(zdict)}) lose discriminative multi-order calibration (42.7\% on full 20-class 20 Newsgroups and 78.0\% on CSIC~2010 in Section~\ref{sec:exp}) and require rebuilding dictionaries to update, while sketched $n$-gram models lack an exact leave-one-out mechanism for calibrating multi-order Log-Likelihood Ratios without holding out data.
+    \item \textbf{Calibrated pure-noise rejection under imbalance and hash collisions:} Existing compression classifiers lack a finite-sample independence test ($I(X; Y)=0$) that remains unbiased under both extreme class imbalance (e.g., 99/1) and Count-Min probability non-normalization ($\sum_b P_k \neq 1$), without doubling peak RAM.
+    \item \textbf{High-entropy token saturation on real traffic:} As documented on binary and HTTP payload sketches \cite{wang2006anagram,hadziosmanovic2012ngram}, random high-entropy fields (session IDs, UUIDs, CSRF tokens) flood fixed-memory $n$-gram tables and trigger false localized anomaly spikes unless sanitized without brittle protocol-specific regexes.
+    \item \textbf{Numeric blindness on mixed records:} Standard byte compressors treat \texttt{"99.9"} and \texttt{"100.0"} as unrelated byte strings, causing sharp degradation whenever operational records mix raw bytes with continuous measurements.
 \end{itemize}
 
 \paragraph{Positioning and Contributions.}
-Where offline pipelines can afford full-corpus vocabulary construction, word/character TF-IDF linear models remain strong on clean English text. EntroSketch targets the orthogonal \textbf{zero-vocabulary, encoding-agnostic, fixed-memory} regime over raw UTF-8 text, unparsed HTTP/binary streams, and sensor waveforms, with incremental single-pass \texttt{partial\_fit} sketch updates (we explicitly distinguish initial multi-step \texttt{fit()} calibration from subsequent single-pass \texttt{partial\_fit()} streaming updates). We make five contributions:
+Where offline pipelines can build full-corpus vocabularies, TF-IDF linear models remain strong on clean English text, and GBDTs / specialized time-series models dominate clean tables and phase-aligned waveforms. EntroSketch does \emph{not} claim to invent linear-time compression classification; rather, it targets the \textbf{fixed-memory, strictly streaming, zero-vocabulary} byte regime with $O(1)$-per-byte incremental \texttt{partial\_fit} updates (distinguishing initial multi-step \texttt{fit()} calibration from subsequent single-pass \texttt{partial\_fit()} ingestion) and microsecond payload anomaly scoring. Our core contributions are:
 \begin{enumerate}[leftmargin=1.5em]
-    \item \textbf{$N$-Independent Multi-Order Context Sketches:} Adapting 2-hash Count-Min $n$-gram sketching \cite{cormode2005cms,talbot2007cmslm,goyal2012cms} to recursive PPM/Dirichlet byte models \cite{cleary1984ppm} with pooled-background and per-class sketches, yielding $O(N\bar{L}K)$ sketch ingestion, $O(L \cdot C)$ inference independent of $N$, and history-free incremental \texttt{partial\_fit} (Section~\ref{sec:sketch}, Proposition~\ref{prop:valid}).
-    \item \textbf{Exact Per-Table 2-Hash Document LOO \& Split-Sample MDL Pure-Noise Guard:} Subtracting each document's hashed counts per Count-Min table prior to $\min$ guarantees $P_k^{\LOO} \in (0, 1]$ for multi-order LLR calibration; for pure-noise rejection, a size-matched split-sample MDL test with exact Welch--Satterthwaite Student-$t$ calibration runs \emph{before} full-sketch allocation (preventing $2\times$ peak RAM) with identically zero null expectation under arbitrary class imbalance and Count-Min non-normalization (Section~\ref{sec:loo}, Theorem~\ref{prop:mdl}).
-    \item \textbf{Alias-Free Dual-Grid Quantile Codec \& Guarded Delta-Bytes:} Partitioning \texttt{0x01..0xFF} into ten disjoint byte roles preserves smooth numeric proximity and outlier invariance without cross-tag aliasing, while zero-MAD-guarded delta-bytes capture 1D waveform derivatives (Section~\ref{sec:numeric}, Proposition~\ref{prop:dualgrid}).
-    \item \textbf{Zero-Regex Context-Triggered Entropy Masking:} Learning high-entropy normal prefixes ($H(B \mid \ctx_K) \ge 3.5$ bits) strictly from normal training bytes collapses random session/UUID token runs into a sentinel byte without regex rules---lifting unmodified CSIC~2010 anomaly ROC-AUC from 0.7115 to \textbf{0.9616} in 15\,MiB RAM while preserving \textbf{1.0000} AUC on adversarial Base64 and in-cookie SQLi/XSS injections (Section~\ref{sec:anomaly}).
-    \item \textbf{Global+Localized Surprise Anomaly Scoring with Log-Sum-Exp Pooling:} Pairing global BPB with sliding-window maximum or smooth Log-Sum-Exp pooling detects short localized payloads while nearly halving length-correlation bias on heterogeneous-length streams (Section~\ref{sec:anomaly}).
+    \item \textbf{Additive 2-Hash Count-Min PPM with Exact Per-Table Document LOO:} Choosing standard additive Count-Min \cite{cormode2005cms} over non-linear conservative-update sketches \cite{goyal2012cms} preserves exact per-table document subtraction before $\min$, guaranteeing $P_k^{\LOO} \in (0, 1]$ for leakage-free multi-order LLR calibration alongside $N$-independent $O((C{+}1)KM)$ memory and history-free \texttt{partial\_fit} (Sections~\ref{sec:sketch}--\ref{sec:loo}, Proposition~\ref{prop:valid}).
+    \item \textbf{Imbalance- and Collision-Invariant Split-Sample MDL Pure-Noise Guard:} Extending compression homogeneity testing \cite{ryabko2017homogeneity} from binary contingency tables to continuous size-matched peer bit-gains with exact Welch--Satterthwaite Student-$t$ quantiles, run \emph{before} full-sketch allocation (preventing $2\times$ peak RAM), with identically zero null expectation under arbitrary imbalance and Count-Min non-normalization (Section~\ref{sec:loo}, Theorem~\ref{prop:mdl}).
+    \item \textbf{Zero-Regex Context-Triggered Entropy Masking \& Log-Sum-Exp Anomaly Pooling:} Directly addressing the sketch-saturation bottleneck of Had{\v{z}}iosmanovi{\'c} et al.\ \cite{hadziosmanovic2012ngram} by learning high-entropy normal prefixes ($H(B \mid \ctx_K) \ge 3.5$ bits) purely from normal training bytes---lifting unmodified CSIC~2010 anomaly ROC-AUC from 0.7115 to \textbf{0.9616} in 15\,MiB RAM ($33.8\,\mu\text{s}$/req) with \textbf{1.0000} AUC on adversarial Base64 and in-cookie SQLi probes---paired with smooth Log-Sum-Exp window pooling that nearly halves heterogeneous-length bias (Section~\ref{sec:anomaly}).
+    \item \textbf{Best-Effort Mixed-Record Codecs (Secondary):} A 10-way disjoint Dual-Grid Quantile codec and zero-MAD-guarded delta-bytes (Section~\ref{sec:numeric}, Proposition~\ref{prop:dualgrid}) provided as lightweight adapters so a single byte engine degrades gracefully on mixed numeric/signal streams rather than collapsing like raw ASCII.
 \end{enumerate}
 
 % ============================================================================
@@ -96,11 +95,14 @@ Where offline pipelines can afford full-corpus vocabulary construction, word/cha
 \label{sec:related}
 % ============================================================================
 
-\paragraph{Compression-Based Classification.}
-Early work applied character-level Prediction by Partial Matching (PPM) \cite{cleary1984ppm} and statistical compression models to text categorization \cite{teahan2003ppm} and spam filtering \cite{bratko2006spam} via cross-entropy minimization. Cilibrasi and Vit{\'a}nyi \cite{cilibrasi2005ncd} formalized Normalized Compression Distance (NCD), and Jiang et al.\ \cite{jiang2023gzip} popularized \texttt{gzip+kNN}. Unlike unbounded trie-based PPM (whose memory grows with corpus size), quadratic \texttt{gzip+kNN}, and uncalibrated per-class dictionary compression (\texttt{zlib(zdict)}), EntroSketch fixes memory independent of $N$, combines multi-order background-subtracted LOO LLR calibration with an imbalance-invariant MDL noise guard, and introduces numeric/signal codecs plus zero-regex context-triggered entropy masking.
+\paragraph{Linear-Time Compression and Byte-Level Classification.}
+Per-class $O(N)$ compression classification has a rich history: Frank et al.\ \cite{frank2000ppm}, Teahan and Harper \cite{teahan2003ppm}, Marton et al.\ \cite{marton2005compression}, and Bratko et al.\ \cite{bratko2006spam} trained per-class PPM and approximate-MDL models via cross-entropy minimization, while Cilibrasi and Vit{\'a}nyi \cite{cilibrasi2005ncd} formalized pairwise NCD and Jiang et al.\ \cite{jiang2023gzip} revitalized \texttt{gzip+kNN}. Modern linear-time successors include telescoping \texttt{zstd} dictionaries (Zest \cite{kasturi2021zest}), multi-compressor \texttt{zstd} filtering (LFTC \cite{mao2025lftc}), and hashed byte $n$-gram embeddings (\texttt{byteSteady} \cite{zhang2021bytesteady}). Rather than relying on unbounded PPM tries or non-incremental dictionary rebuilds, EntroSketch fixes memory strictly independent of $N$ via additive Count-Min PPM sketches with $O(1)$-per-byte \texttt{partial\_fit} updates and exact per-table document LOO calibration.
 
-\paragraph{Sketched Language Models, Universal Coding, and Tile Coding.}
-Randomized sketches---including Bloom filters and Count-Min Sketches \cite{cormode2005cms}---have a well-established NLP lineage for compact $n$-gram language modeling \cite{talbot2007cmslm,goyal2012cms}. Our recursive interpolation connects to Krichevsky--Trofimov (KT) coding \cite{krichevsky1981kt} and Context-Tree Weighting (CTW) \cite{willems1995ctw}, while our out-of-sample bit-gain test draws on Rissanen's Minimum Description Length principle \cite{rissanen1978mdl} and Dawid's prequential framework \cite{dawid1984prequential}. Our Dual-Grid shifted discretization adapts classical CMAC / tile coding \cite{albus1975cmac,sutton2018rl} to quantile-warped byte prefixes.
+\paragraph{Sketched Language Models, Universal Coding, and Split-Sample Testing.}
+Compact $n$-gram sketching via Bloom filters and Count-Min Sketches \cite{cormode2005cms} was pioneered by Talbot and Osborne \cite{talbot2007cmslm} (including $n$-gram-to-subsequence clamping) and Goyal et al.\ \cite{goyal2012cms} (Count-Min with Conservative Update, CM-CU). While CM-CU lowers point-query error, its non-linear update precludes exact deletion; EntroSketch exploits additive Count-Min linearity specifically to perform exact per-table document LOO. Our recursive smoothing connects to Krichevsky--Trofimov coding \cite{krichevsky1981kt} and Context-Tree Weighting \cite{willems1995ctw}, while our pure-noise guard builds on MDL \cite{rissanen1978mdl}, prequential testing \cite{dawid1984prequential}, and split-sample homogeneity / two-sample tests \cite{ryabko2017homogeneity,lopezpaz2017c2st,pandeva2024ec2st}---differing from Ryabko et al.'s contingency-table test \cite{ryabko2017homogeneity} by preserving continuous equal-size peer bit-gains under severe class imbalance, and from anytime-valid e-value tests (E-C2ST \cite{pandeva2024ec2st}) by targeting single-shot finite-sample Student-$t$ calibration before sketch allocation. Our Dual-Grid adapter borrows shifted tile coding from CMAC \cite{albus1975cmac,sutton2018rl}.
+
+\paragraph{Byte-Payload Anomaly Detection and Sketch Saturation.}
+High-order byte $n$-gram sketches for network payload anomaly detection date back to ANAGRAM \cite{wang2006anagram} (Bloom filters), while de la Torre-Abaitua et al.\ \cite{delatorre2021csic} applied supervised NCD+SVM to CSIC~2010 HTTP requests. Crucially, Had{\v{z}}iosmanovi{\'c} et al.\ \cite{hadziosmanovic2012ngram} demonstrated that high-variability random protocol fields saturate fixed-memory $n$-gram sketches and inflate false alarms. EntroSketch's zero-regex Context-Triggered Entropy Masking directly mitigates this saturation mechanism without protocol-specific parsers or regex rules.
 
 % ============================================================================
 \section{Methodology}
@@ -192,7 +194,7 @@ For $C$-class classification, EntroSketch maintains one pooled background sketch
     \hat{c}^{\LOO}(\ctx_k, b_t) &= \min\!\left(\hat{c}^{\LOO}(\ctx_k),\; \min_{r \in \{1, 2\}} \max\!\Big(0,\; P_r^{(k)}[g_r(\ctx_k, b_t)] - n_{x_i, r}^{(p)}\big(g_r(\ctx_k, b_t)\big)\Big)\right).
     \label{eq:doc_loo}
 \end{align}
-Subtracting per table before $\min$ reproduces the exact Count-Min state had $x_i$ never been inserted, and the outer clamp preserves $P_k^{\LOO} \in (0, 1]$ unconditionally.
+Subtracting per table before $\min$ reproduces the exact Count-Min state had $x_i$ never been inserted, and the outer clamp preserves $P_k^{\LOO} \in (0, 1]$ unconditionally. Notably, this exact deletion property motivates choosing standard additive Count-Min \cite{cormode2005cms} over Conservative Update (CM-CU \cite{goyal2012cms}): although CM-CU reduces point-query overestimation, its non-linear minimum-increment rule is not additively invertible and cannot support exact document-level LOO subtraction.
 
 \paragraph{Exact Size-Matched Split-Sample MDL Pure-Noise Test (Welch--Satterthwaite).}
 Naive LOO peer tests fail under class imbalance (where the majority sketch compresses all records better), while Count-Min non-normalization invalidates direct Gibbs arguments and LOO rows carry cross-sample dependence. We resolve all three before allocating full sketches: let $n_{\min} = \min_c N_c$; if $C < 2$ or $n_{\min} < 18$, we abstain ($\text{signal\_detected} = \text{false}$). Otherwise set $m = \min(\lfloor n_{\min}/2 \rfloor, \max(9, \lfloor 2000/C \rfloor)) \ge 9$. From each class $c$, we sample two disjoint subsets of equal size $m$: $\calD_{\mathrm{fit}, c}$ and $\calD_{\mathrm{val}, c}$, fit temporary half-sketches $\tilde{\mathcal{S}}_c$ on $\calD_{\mathrm{fit}, c}$, score the strictly held-out $\calD_{\mathrm{val}} = \bigcup_c \calD_{\mathrm{val}, c}$, and immediately free $\{\tilde{\mathcal{S}}_c\}$. For each order $k \in \{0, \dots, K\}$, define the peer bit-gain, grand mean, per-stratum unbiased variance $s_{c,k}^2$, stratified standard error, and Welch--Satterthwaite degrees of freedom $\nu_k$:
@@ -457,8 +459,8 @@ Table~\ref{tab:domains} summarizes real public non-tabular benchmarks, streaming
     \item \textbf{CSIC~2010 HTTP \cite{gimenez2010csic}---Zero-Regex Unsupervised Anomaly Detection (Official Disjoint Split: 36,000 \texttt{normalTrafficTraining} $\to$ 61,065 test requests = 36,000 \texttt{normalTrafficTest} + 25,065 \texttt{anomalousTrafficTest}):} On completely unmodified raw wire bytes, random 32-byte hex \texttt{JSESSIONID} cookies explode 5-gram cardinality (240,428 distinct 5-grams in 6,000 requests), saturating small sketches: unmasked EntroSketch rises from \textbf{0.7115} ($b=17$) $\to$ \textbf{0.7766} ($b=18$) $\to$ \textbf{0.8086} ($b=19$) $\to$ \textbf{0.8321} ($b=20$, 120\,MiB, $34.0\,\mu\text{s}$/req), matching trained \texttt{zlib(zdict)} (0.8348, $67.0\,\mu\text{s}$/req) and beating \texttt{len(req)} (0.7110) and \texttt{CharTFIDF+OneClassSVM} (0.6158). Enabling our \textbf{zero-regex Context-Triggered Entropy Masker} (Section~\ref{sec:anomaly}, learned strictly on the first 3,000 normal training requests with zero test access) automatically discovers 28 high-entropy normal prefixes (such as \texttt{NID=*}, \texttt{\&pwd=}, \texttt{word=}, \texttt{ogin=}), slashing unique 5-grams $9.5\times$ ($240{,}428 \to 25{,}206$) and boosting EntroSketch on all 61,065 unmodified test requests to \textbf{0.9616 ROC-AUC} at $b=17$ (15\,MiB RAM, $33.8\,\mu\mathrm{s}$/req), \textbf{0.9621} ($b=18$), and \textbf{0.9632} ($b=19$)---outperforming both trained \texttt{zlib(zdict)} (\textbf{0.8731} on the exact same auto-masked 10k slice) and unbounded \texttt{Exact Markov-5} (\textbf{0.9276}, $1{,}630.8\,\mu\text{s}$/req, $48\times$ slower, vs.\ EntroSketch \textbf{0.9463} on the same 10k slice). Across window widths $w \in \{8, 16, 24, 32\}$ on real CSIC~2010, AUC remains stable at \textbf{0.9539}, \textbf{0.9463}, \textbf{0.9426}, and \textbf{0.9395}. Crucially, adversarial safety checks confirm \textbf{1.0000 ROC-AUC} on both random Base64 payloads injected into structured URL paths (never masked) and SQLi/XSS injected \emph{inside} \texttt{JSESSIONID=} (\texttt{JSESSIONID=A1B2' OR 1=1--<script>}, where non-token characters break the run immediately).
     \item \textbf{CSIC~2010 HTTP---Supervised Raw-Byte Intrusion \& Streaming \texttt{partial\_fit}:} On 10,000 balanced requests (75\%/25\%, zero parser), EntroSketch ($K=5, b=17$, 30\,MiB) scores \textbf{97.04\%} (3.18\,s fit / 0.239\,s pred), outperforming $O(N)$ per-class \texttt{zlib(zdict)} (78.04\%, 1.49\,s pred) by \textbf{+19.00\%} and properly tuned \texttt{HashingVectorizer} (char 1--5g) + \texttt{SGD} (hinge, $\alpha{=}10^{-5}$) (95.28\%, 12.06\,s fit / 5.21\,s pred; default $\alpha{=}10^{-4}$ underfits at 79.60\%) by \textbf{+1.76\%} at $3.8\times$ faster fit and $21.8\times$ faster prediction, while running $11.0\times$ faster to score than offline \texttt{CharTFIDF(50k)+LinearSVC} (98.36\%, 9.02\,s fit / 2.63\,s pred). In history-free streaming mode (Figure~\ref{fig:curves}b, seeded on 20\% data followed by four 20\% \texttt{partial\_fit} batches), accuracy rises monotonically from \textbf{89.80\% $\to$ 96.07\%} on CSIC~2010 (0.53--1.39\,s/batch) and \textbf{81.48\% $\to$ 85.78\%} on 6-class 20 Newsgroups (1.46--1.99\,s/batch; trailing full batch 87.97\% by 2.19\% due to the frozen initial calibrator).
     \item \textbf{Log-Sum-Exp Window Pooling on Length-Heterogeneous Streams:} On normal logs spanning $15\times$ length heterogeneity (80--1,200 bytes) with 20-byte localized SQL injections, Log-Sum-Exp pooling ($\tau=0.5$, Eq.~\eqref{eq:anomaly}) cuts normal-document length correlation nearly in half ($+0.385 \to \mathbf{+0.206}$, whereas naive $n_{\mathrm{eff}}$ subtraction over-corrects to $-0.827$) while maintaining \textbf{1.0000} AUC, and slightly improves real auto-masked CSIC~2010 AUC (0.9349 vs.\ 0.9345 on a 2k validation slice).
-    \item \textbf{UCR \texttt{ECG5000} \cite{dau2019ucr} ($N=4{,}998, L=140$):} Across 5 stratified seeds, delta-byte EntroSketch ($K=4, b=17$, 1.66\,s) reaches \textbf{93.78\% $\pm$ 0.59\%}, trailing phase-aligned/amplitude-preserving models (\texttt{FFT+LogReg} 97.62\%, \texttt{LightGBM} 99.04\%, \texttt{HistGBDT} 99.12\%, \texttt{RF} 99.25\%) due to per-sample MAD normalization discarding DC offset, global amplitude, and fixed beat phase. On unsupervised heartbeat anomaly detection, EntroSketch achieves \textbf{0.7853} AUC (0.61\,s), beating \texttt{AR(4)} (0.3087), closely trailing shift-invariant \texttt{Sliding-Window IF} (0.8176), and trailing phase-aligned \texttt{Flat IF} (0.9478).
-    \item \textbf{Real-Data 1,000-Trial Permuted-Label FWER Audit \& Moderate-Signal Power:} Validating Theorem~\ref{prop:mdl} directly on heavy-tailed \emph{real-world} byte distributions (1,000 random label permutations, $K=5, b=16$): \textbf{0/250 FP} on 6-class 20 Newsgroups ($N=600, m=50$, $\max z = +3.13$), \textbf{0/250 FP} on 90/10 20 Newsgroups ($N=400, m=20$, $\max z = +2.67$), \textbf{0/250 FP} at the exact $m=9$ floor on 95/5 20 Newsgroups ($N=360, n_{\min}=18$, $\max z = +3.88$ rejected by exact Student-$t$), and \textbf{1/250 FP} on 99/1 CSIC~2010 HTTP ($N=2000, m=10$, $\max z = +3.68$)---totaling \textbf{1/1,000 FP (0.10\%, 95\% Clopper--Pearson CI $[0.003\%, 0.56\%]$)}, strictly below the nominal 0.58\% target (and \textbf{0/1,000 FP} on synthetic balanced/90-10/95-5/99-1 controls). To report statistical power honestly beyond high-SNR binary protocols (5/5 at 99.5/0.5), on noisy stripped real emails (\texttt{sci.med} vs.\ \texttt{sci.space}, 10 trials each), equal-size subsampling achieves \textbf{10/10} power at 90/10 ($m=45$, $z \in [5.20, 8.08]$), \textbf{6/10} at 95/5 ($m=20$), and \textbf{2/10} at 97.5/2.5 ($m=10$), directly quantifying the Type~I vs.\ Type~II trade-off under extreme imbalance.
+    \item \textbf{UCR \texttt{ECG5000} \cite{dau2019ucr} ($N=4{,}998, L=140$; 75\%/25\% stratified split, distinct from the canonical 10\%/90\% UCR split):} Across 5 stratified seeds, delta-byte EntroSketch ($K=4, b=17$, 1.66\,s) reaches \textbf{93.78\% $\pm$ 0.59\%}, trailing phase-aligned/amplitude-preserving models (\texttt{FFT+LogReg} 97.62\%, \texttt{LightGBM} 99.04\%, \texttt{HistGBDT} 99.12\%, \texttt{RF} 99.25\%) due to per-sample MAD normalization discarding DC offset, global amplitude, and fixed beat phase. On unsupervised heartbeat anomaly detection, EntroSketch achieves \textbf{0.7853} AUC (0.61\,s), beating \texttt{AR(4)} (0.3087), closely trailing shift-invariant \texttt{Sliding-Window IF} (0.8176), and trailing phase-aligned \texttt{Flat IF} (0.9478).
+    \item \textbf{Real-Data 1,000-Trial Permuted-Label FWER Audit \& Moderate-Signal Power:} Validating Theorem~\ref{prop:mdl} directly on heavy-tailed \emph{real-world} byte distributions (1,000 random label permutations, $K=5, b=16$): \textbf{0/250 FP} on 6-class 20 Newsgroups ($N=600, m=50$, $\max z = +3.13$), \textbf{0/250 FP} on 90/10 20 Newsgroups ($N=400, m=20$, $\max z = +2.67$), \textbf{0/250 FP} at the exact $m=9$ floor on 95/5 20 Newsgroups ($N=360, n_{\min}=18$, $\max z = +3.88$ rejected by exact Student-$t$), and \textbf{1/250 FP} on 99/1 CSIC~2010 HTTP ($N=2000, m=10$, $\max z = +3.68$)---totaling \textbf{1/1,000 FP (0.10\%, 95\% Clopper--Pearson CI $[0.003\%, 0.56\%]$)}, strictly below the nominal 0.58\% target (and \textbf{0/1,000 FP} on synthetic balanced/90-10/95-5/99-1 controls). To report statistical power honestly beyond high-SNR binary protocols (5/5 at 99.5/0.5), on noisy stripped real emails (\texttt{sci.med} vs.\ \texttt{sci.space}, 10 trials each), equal-size subsampling achieves \textbf{10/10} power at 90/10 ($m=45$, $z \in [5.20, 8.08]$), \textbf{6/10} at 95/5 ($m=20$), and \textbf{2/10} at 97.5/2.5 ($m=10$). In a head-to-head comparison on imbalanced CSIC~2010 HTTP against Ryabko et al.'s \cite{ryabko2017homogeneity} split-sample Fisher-exact contingency test (matched FWER $\alpha=0.0058$, 20--40 trials), all methods achieve \textbf{0/40 FP} under 99/1 null permutations; under matched equal-size $m=10$ sketches (95/5 and 99/1), continuous peer bit-gains (Theorem~\ref{prop:mdl}) retain higher power (\textbf{4/20} and \textbf{1/20}) than binary contingency discretization (\textbf{0/20} and \textbf{0/20}), whereas an unbalanced 50/50 per-class Fisher-exact test retains higher power (\textbf{12/20} and \textbf{6/20}) by using all majority-class documents---directly quantifying the equal-size subsampling trade-off.
     \item \textbf{Synthetic Protocols, Dual-Grid Tabular Ablation, \& Local-Context Boundary:} On synthetic controls, EntroSketch scores \textbf{99.83\%} on 4-class binary protocols (5-seed 99.90\% $\pm$ 0.08\%), \textbf{96.00\%} on noisy 1D waveforms (5-seed 97.20\% $\pm$ 0.95\%), \textbf{1.0000} AUC on length-matched HTTP injections (7.6\,ms pred, $62\times$ faster than \texttt{zlib(zdict)}), and \textbf{0.9989} on 1D glitches. On clean tabular datasets, 10-way disjoint Dual-Grid coding improves over ASCII on MagicTelescope ($73.71\% \to 83.43\%$, 5-seed 83.58\% $\pm$ 0.32\%) and Spambase ($89.23\% \to 90.96\%$, 5-seed 91.73\% $\pm$ 1.10\%), while trailing ASCII on zero-inflated Adult raw dicts (83.97\% vs.\ 85.31\%, 5-seed 84.16\% $\pm$ 0.33\%) and trailing \texttt{HistGBDT} across all three by 2.6--5.1\%. On long-range non-local XOR (byte 5 $\oplus$ byte 45, separated by $> K$ bytes), EntroSketch scores 50.6\% as expected for any local-$K$ sequential model.
 \end{itemize}
 
@@ -537,9 +539,7 @@ EntroSketch provides a practical, vocabulary-free, encoding-agnostic linear-time
 
 % ============================================================================
 {\small
-\begin{thebibliography}{17}
-\small
-\setlength{\itemsep}{1pt}
+\begin{thebibliography}{28}
 \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 
 \bibitem{albus1975cmac}
@@ -577,6 +577,16 @@ A.~P. Dawid.
 \newblock Present position and potential developments: Some personal views: Statistical theory: The prequential approach.
 \newblock \emph{Journal of the Royal Statistical Society: Series A}, 147(2):278--292, 1984.
 
+\bibitem{delatorre2021csic}
+G.~de~la~Torre-Abaitua, L.~F. Lago-Fern{\'a}ndez, and D.~Arroyo.
+\newblock A compression-based method for detecting anomalies in textual data.
+\newblock \emph{Entropy}, 23(5):618, 2021.
+
+\bibitem{frank2000ppm}
+E.~Frank, C.~Chui, and I.~H. Witten.
+\newblock Text categorization using compression models.
+\newblock In \emph{Proceedings of the Data Compression Conference (DCC)}, pages 200--209, 2000.
+
 \bibitem{gimenez2010csic}
 C.~Torrano~Gim{\'e}nez, A.~P{\'e}rez~Villegas, and G.~{\'A}lvarez~Mara{\~n}{\'o}n.
 \newblock HTTP data set CSIC 2010.
@@ -587,10 +597,20 @@ A.~Goyal, H.~Daum{\'e}~III, and G.~Cormode.
 \newblock Sketch algorithms for estimating point queries in NLP.
 \newblock In \emph{Proceedings of the 2012 Joint Conference on Empirical Methods in Natural Language Processing and Computational Natural Language Learning (EMNLP-CoNLL)}, pages 1093--1103, 2012.
 
+\bibitem{hadziosmanovic2012ngram}
+D.~Had{\v{z}}iosmanovi{\'c}, L.~Simionato, D.~Bolzoni, E.~Zambon, and S.~Etalle.
+\newblock N-gram against the machine: On the feasibility of the n-gram network analysis for binary protocols.
+\newblock In \emph{Proceedings of the 15th International Symposium on Research in Attacks, Intrusions, and Defenses (RAID)}, pages 354--373, 2012.
+
 \bibitem{jiang2023gzip}
 Z.~Jiang, M.~Yang, M.~Tsirlin, R.~Tang, Y.~Dai, and J.~Lin.
 \newblock ``Low-resource'' text classification: A parameter-free classification method with compressors.
 \newblock In \emph{Findings of the Association for Computational Linguistics: ACL 2023}, pages 6810--6828, 2023.
+
+\bibitem{kasturi2021zest}
+N.~Kasturi and I.~L. Markov.
+\newblock Text ranking and classification using data compression.
+\newblock In \emph{NeurIPS 2021 Workshop on I (Still) Can't Believe It's Not Better (arXiv:2112.15586)}, 2021.
 
 \bibitem{krichevsky1981kt}
 R.~E. Krichevsky and V.~K. Trofimov.
@@ -602,10 +622,35 @@ F.~T. Liu, K.~M. Ting, and Z.-H. Zhou.
 \newblock Isolation forest.
 \newblock In \emph{IEEE International Conference on Data Mining (ICDM)}, pages 413--422, 2008.
 
+\bibitem{lopezpaz2017c2st}
+D.~Lopez-Paz and M.~Oquab.
+\newblock Revisiting classifier two-sample tests.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2017.
+
+\bibitem{mao2025lftc}
+Y.~Mao, P.~Liu, T.~Cui, and C.~Liu.
+\newblock Low-resource fast text classification based on intra-class and inter-class distance calculation.
+\newblock In \emph{Proceedings of the 31st International Conference on Computational Linguistics (COLING)}, 2025.
+
+\bibitem{marton2005compression}
+Y.~Marton, N.~Wu, and L.~Hellerstein.
+\newblock On compression-based text classification.
+\newblock In \emph{Proceedings of the 27th European Conference on Information Retrieval (ECIR)}, pages 300--314, 2005.
+
+\bibitem{pandeva2024ec2st}
+T.~Pandeva, T.~Bakker, C.~A. Naesseth, and P.~Forr{\'e}.
+\newblock E-valuating classifier two-sample tests.
+\newblock \emph{Transactions on Machine Learning Research (TMLR)}, 2024.
+
 \bibitem{rissanen1978mdl}
 J.~Rissanen.
 \newblock Modeling by shortest data description.
 \newblock \emph{Automatica}, 14(5):465--471, 1978.
+
+\bibitem{ryabko2017homogeneity}
+B.~Ryabko, A.~Guskov, and I.~Selivanova.
+\newblock Using data-compressors for statistical analysis of problems on homogeneity testing and classification.
+\newblock \emph{arXiv preprint arXiv:1701.04028}, 2017.
 
 \bibitem{sutton2018rl}
 R.~S. Sutton and A.~G. Barto.
@@ -622,10 +667,20 @@ W.~J. Teahan and D.~J. Harper.
 \newblock Using compression-based language models for text categorization.
 \newblock In \emph{Language Modeling for Information Retrieval}, pages 141--165. Springer, 2003.
 
+\bibitem{wang2006anagram}
+K.~Wang, J.~J. Parekh, and S.~J. Stolfo.
+\newblock Anagram: A content anomaly detector resistant to mimicry attack.
+\newblock In \emph{Proceedings of the 9th International Symposium on Recent Advances in Intrusion Detection (RAID)}, pages 226--248, 2006.
+
 \bibitem{willems1995ctw}
 F.~M.~J. Willems, Y.~M. Shtarkov, and T.~J. Tjalkens.
 \newblock The context-tree weighting method: Basic properties.
 \newblock \emph{IEEE Transactions on Information Theory}, 41(3):653--664, 1995.
+
+\bibitem{zhang2021bytesteady}
+X.~Zhang, A.~Drouin, and R.~Li.
+\newblock byteSteady: Fast classification using byte-level n-gram embeddings.
+\newblock \emph{arXiv preprint arXiv:2106.13302}, 2021.
 
 \end{thebibliography}
 }

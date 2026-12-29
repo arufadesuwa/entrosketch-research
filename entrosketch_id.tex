@@ -65,11 +65,11 @@
 \maketitle
 
 \begin{abstract}
-Pembelajaran mesin berbasis kompresi---dicontohkan oleh \emph{Normalized Compression Distance} bersama $k$-Nearest Neighbors (\texttt{gzip+kNN})---menawarkan paradigma bebas-skema dan bebas-\emph{tokenizer} untuk teks mentah serta aliran biner, namun terhambat oleh skala inferensi kuadratik $O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$, kebutaan metrik terhadap angka kontinu, saturasi tabel akibat token sesi berentropi tinggi, serta ketiadaan penjaga \emph{noise} murni terkalibrasi.
+Klasifikasi berbasis kompresi per-kelas berwaktu linear $O(N)$ telah berkembang sejak model bahasa PPM awal hingga kompresor kamus modern, namun sketsa \emph{byte} \emph{streaming} bermemori tetap masih menyisakan tiga kendala praktis utama: (i) kalibrasi multi-orde bebas kebocoran tanpa menyisihkan subset validasi; (ii) uji \emph{noise} murni sampel-hingga yang invarian terhadap ketimpangan kelas ekstrem sekaligus non-normalisasi probabilitas Count-Min; serta (iii) saturasi sketsa oleh token acak berentropi tinggi (ID sesi, UUID) pada lalu lintas jaringan tanpa regex protokol yang rapuh.
 
-Kami memperkenalkan \textbf{EntroSketch}, pembelajar \emph{byte}/entropi waktu-linear $O(N)$ bermemori sketsa tetap $O((C{+}1)KM)$ yang independen dari $N$ dengan pembaruan sketsa inkremental \texttt{partial\_fit}. EntroSketch memadukan lima komponen: (1) \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} dengan akumulasi sketsa satu lintasan $O(\text{bytes})$ dan inferensi $O(L \cdot C)$; (2) \emph{LOO dokumen 2-hash per-tabel eksak} untuk kalibrasi LLR multi-orde, didahului uji \emph{noise} murni \emph{Size-Matched Split-Sample MDL} optimal-memori berkalibrasi Student-$t$ eksak Welch--Satterthwaite yang ekspektasi nolnya identik nol di bawah sembarang ketimpangan kelas maupun non-normalisasi Count-Min; (3) \emph{Dual-Grid Multi-Resolution Quantile Byte Codec} bebas-\emph{aliasing} (plus \emph{delta-bytes} sinyal 1D); (4) \emph{Context-Triggered Entropy Masking} bebas-regex yang dipelajari murni dari entropi Shannon kondisional normal untuk mencegah saturasi token acak/UUID tanpa menyamarkan muatan serangan di luar konteks; serta (5) deteksi anomali kejutan global+lokal dengan \emph{Log-Sum-Exp pooling} untuk meredam bias panjang heterogen.
+Kami memperkenalkan \textbf{EntroSketch}, pembelajar aliran \emph{byte}/entropi bermemori tetap $O((C{+}1)KM)$ dengan pembaruan inkremental \texttt{partial\_fit} $O(1)$ per \emph{byte} dan inferensi $O(L \cdot C)$ independen dari $N$. EntroSketch menyumbang tiga mekanisme inti plus adaptor numerik \emph{best-effort}: (1) \emph{2-Hash Count-Min Multi-Order PPM/Dirichlet Sketch} aditif yang memungkinkan \emph{LOO dokumen 2-hash per-tabel eksak} sebelum operasi $\min$ (tidak mungkin pada sketsa \emph{conservative-update} non-linear) bagi kalibrasi LLR multi-orde bebas bocor; (2) penjaga \emph{noise} murni \emph{Size-Matched Split-Sample MDL} optimal-memori (Teorema~\ref{prop:mdl}) berkalibrasi Student-$t$ eksak Welch--Satterthwaite dengan ekspektasi nol identik nol di bawah sembarang ketimpangan kelas maupun non-normalisasi Count-Min ($\sum_b P_k \neq 1$); (3) \emph{Context-Triggered Entropy Masking} bebas-regex yang dipelajari murni dari entropi Shannon kondisional normal, dipadukan dengan skoring anomali jendela \emph{Log-Sum-Exp}; serta (4) adaptor \emph{best-effort} \emph{Dual-Grid Quantile 10-peran} dan \emph{delta-bytes} untuk aliran campuran numerik/1D.
 
-Dengan mesin terpadu Python/NumPy dan pure-Rust (paritas 4 desimal di keenam tugas kanonis; percepatan \textbf{2,4$\times$--6,2$\times$} fit dan \textbf{5,3$\times$--17,3$\times$} inferensi), EntroSketch meraih \textbf{70,61\%} pada \textbf{20 Newsgroups 20-kelas penuh} ($N=18{.}846$, $b=17$, 210\,MiB; 70,31\% dalam 105\,MiB di $b=16$)---mengungguli \texttt{zlib(zdict)} per-kelas $O(N)$ (42,70\%) sebesar $+27{,}91\%$ dan \texttt{HashingVectorizer+SGD} ter-tuning (65,94\%) sebesar $+4{,}67\%$ sambil berlatih $2{,}3\times$ lebih cepat daripada \texttt{WordTFIDF+LogReg} (72,07\%)---serta \textbf{87,87\% $\pm$ 0,49\%} (5-\emph{seed}) pada 6-kelas (87,25\% $\pm$ 0,85\% dalam 35\,MiB). Pada \emph{wire bytes} nyata \textbf{CSIC~2010 HTTP}, ia mencetak \textbf{97,04\%} tersupervisi (melampaui \texttt{HashVec+SGD} ter-tuning 95,28\% dan \texttt{zlib(zdict)} 78,04\%), meningkat monotonik via \texttt{partial\_fit} tanpa riwayat ($89{,}8\% \to 96{,}1\%$), dan meraih \textbf{0,9616--0,9632 ROC-AUC} tanpa label pada 61.065 request tanpa modifikasi lewat \emph{context-triggered masking} bebas-regex (15\,MiB RAM, 33,8\,$\mu$s/req; \textbf{1,0000} AUC pada uji serangan Base64/SQLi dalam \emph{cookie}, mengalahkan \texttt{zlib(zdict)} 0,8731 dan Markov-5 eksak 0,9276). Audit FWER 1.000 permutasi label pada data nyata berekor berat (20 Newsgroups \& CSIC~2010) mencatat \textbf{1/1.000 FP (0,10\%, CI 95\% $\le 0{,}56\%$)}, plus \textbf{0/1.000 FP} pada kontrol sintetis.
+Dengan mesin terpadu Python/NumPy dan pure-Rust (paritas 4 desimal di keenam tugas kanonis; percepatan \textbf{2,4$\times$--6,2$\times$} fit dan \textbf{5,3$\times$--17,3$\times$} inferensi), EntroSketch meraih \textbf{70,61\%} pada \textbf{20 Newsgroups 20-kelas penuh} ($N=18{.}846$, $b=17$, 210\,MiB; 70,31\% dalam 105\,MiB di $b=16$)---mengungguli \texttt{zlib(zdict)} per-kelas $O(N)$ (42,70\%) sebesar $+27{,}91\%$ dan \texttt{HashingVectorizer+SGD} ter-tuning (65,94\%) sebesar $+4{,}67\%$ sambil berlatih $2{,}3\times$ lebih cepat daripada \texttt{WordTFIDF+LogReg} (72,07\%)---serta \textbf{87,87\% $\pm$ 0,49\%} (5-\emph{seed}) pada 6-kelas (87,25\% $\pm$ 0,85\% dalam 35\,MiB). Pada \emph{wire bytes} nyata \textbf{CSIC~2010 HTTP}, ia mencetak \textbf{97,04\%} tersupervisi, naik monotonik via \texttt{partial\_fit} tanpa riwayat ($89{,}8\% \to 96{,}1\%$), dan meraih \textbf{0,9616--0,9632 ROC-AUC} tanpa label pada 61.065 request tanpa modifikasi lewat \emph{context masking} bebas-regex (15\,MiB RAM, 33,8\,$\mu$s/req; \textbf{1,0000} AUC pada uji serangan Base64/SQLi dalam \emph{cookie}, mengalahkan \texttt{zlib(zdict)} 0,8731 dan Markov-5 eksak 0,9276). Audit FWER 1.000 permutasi label pada data nyata berekor berat mencatat \textbf{1/1.000 FP (0,10\%, CI 95\% $\le 0{,}56\%$)}, plus \textbf{0/1.000 FP} pada kontrol sintetis.
 \end{abstract}
 
 % ============================================================================
@@ -79,22 +79,21 @@ Dengan mesin terpadu Python/NumPy dan pure-Rust (paritas 4 desimal di keenam tug
 
 Sebagian besar data operasional dunia nyata---email tak terstruktur, log server, lalu lintas HTTP mentah, protokol biner, dan gelombang sensor \emph{streaming}---tiba secara alami sebagai barisan \emph{byte} berpanjang variabel. Alur standar memaksa praproses rapuh (\emph{parser} protokol, penyaring regex, \emph{tokenizer}, kamus tetap) sebelum pembelajaran dimulai.
 
-Pembelajaran berbasis kompresi melewati rekayasa skema lewat prinsip pengkodean sumber Shannon \cite{rissanen1978mdl,cilibrasi2005ncd}: sampel dari sumber statistik yang sama berbagi keteraturan sehingga terkompresi bersama lebih ringkas. Jiang dkk.\ \cite{jiang2023gzip} mempopulerkan kembali paradigma ini melalui \texttt{gzip+kNN}. Namun pendekatan kompresi klasik menghadapi empat hambatan praktis:
+Pembelajaran berbasis kompresi melewati rekayasa skema lewat prinsip pengkodean sumber Shannon \cite{rissanen1978mdl,cilibrasi2005ncd}. Klasifikasi kompresi per-kelas waktu-linear $O(N)$ sendiri telah memiliki sejarah panjang---mulai dari model PPM dan approximate-MDL awal \cite{frank2000ppm,teahan2003ppm,marton2005compression,bratko2006spam} hingga kompresor kamus dan $n$-gram \emph{byte} modern \cite{kasturi2021zest,zhang2021bytesteady,mao2025lftc}---di samping NCD berpasangan (\texttt{gzip+kNN} \cite{jiang2023gzip}). Namun, menerapkan pembelajar aliran \emph{byte} \emph{bermemori tetap dan murni streaming} di produksi masih menghadapi empat kendala belum tuntas:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{Dilema skalabilitas vs.\ akurasi:} NCD berpasangan (\texttt{gzip+kNN}) tumbuh kuadratik $O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$, sedangkan kompresor kamus per-kelas $O(N)$ (\texttt{zlib(zdict)}) kehilangan kalibrasi diskriminatif multi-orde (hanya mencetak 42,7\% pada 20 Newsgroups 20-kelas penuh dan 78,0\% pada CSIC~2010 di Bagian~\ref{sec:exp}).
-    \item \textbf{Kebutaan metrik pada angka kontinu:} kompresor standar memandang \texttt{"99.9"} dan \texttt{"100.0"} sebagai deretan \emph{byte} tak berhubungan.
-    \item \textbf{Saturasi token berentropi tinggi pada lalu lintas nyata:} protokol nyata menyematkan token acak (ID sesi, UUID, token CSRF) yang membanjiri tabel $n$-gram bermemori tetap dan memicu lonjakan anomali palsu bila tidak ditangani tanpa regex spesifik protokol.
-    \item \textbf{Ketiadaan penjaga \emph{noise} murni terkalibrasi:} klasifier kompresi tidak memiliki uji sampel-hingga tahan-ketimpangan dan tahan-kolisi bagi independensi murni ($I(X;Y)=0$).
+    \item \textbf{Kalibrasi memori tetap tanpa membangun ulang kamus atau kebocoran:} NCD berpasangan tumbuh kuadratik ($O(N_{\mathrm{train}} \cdot N_{\mathrm{test}})$), kompresor kamus per-kelas (\texttt{zlib(zdict)}) kehilangan kalibrasi diskriminatif multi-orde (42,7\% pada 20 Newsgroups 20-kelas penuh dan 78,0\% pada CSIC~2010 di Bagian~\ref{sec:exp}) serta tidak dapat diperbarui inkremental tanpa membangun ulang kamus, sedangkan sketsa $n$-gram belum memiliki LOO dokumen eksak untuk melatih kalibrator LLR bebas bocor.
+    \item \textbf{Penolakan \emph{noise} murni tahan ketimpangan dan kolisi:} klasifier kompresi tidak memiliki uji independensi ($I(X;Y)=0$) yang tetap tak bias di bawah ketimpangan kelas ekstrem (mis.\ 99/1) sekaligus non-normalisasi Count-Min ($\sum_b P_k \neq 1$) tanpa melipatgandakan puncak RAM.
+    \item \textbf{Saturasi token berentropi tinggi pada lalu lintas nyata:} seperti didokumentasikan pada sketsa muatan biner/HTTP \cite{wang2006anagram,hadziosmanovic2012ngram}, medan acak berentropi tinggi (ID sesi, UUID, token CSRF) membanjiri tabel $n$-gram bermemori tetap dan memicu lonjakan anomali palsu bila tidak ditangani tanpa regex spesifik protokol.
+    \item \textbf{Kebutaan numerik pada rekaman campuran:} kompresor standar memandang \texttt{"99.9"} dan \texttt{"100.0"} sebagai deretan \emph{byte} tak berhubungan saat rekaman operasional mencampur teks dan angka kontinu.
 \end{itemize}
 
 \paragraph{Posisi dan Kontribusi Utama.}
-Ketika alur luring dapat membangun kamus korpus penuh, model linear TF-IDF tetap kuat pada teks bersih. EntroSketch menargetkan rezim \textbf{bebas-kamus, agnostik-penyandian, dan bermemori tetap} pada teks UTF-8, aliran HTTP/biner tanpa \emph{parser}, serta sinyal 1D, lengkap dengan pembaruan sketsa inkremental satu-lintasan \texttt{partial\_fit} (kami membedakan tegas antara fase \texttt{fit()} awal bertahap dengan pembaruan \texttt{partial\_fit()} satu-lintasan berikutnya). Kami mengusulkan lima kontribusi:
+Model linear TF-IDF luring tetap kuat pada teks Inggris bersih, sedangkan GBDT dan model deret waktu khusus tetap unggul pada tabel bersih dan gelombang sejajar-fase. EntroSketch \emph{tidak} mengklaim menemukan klasifikasi kompresi $O(N)$ pertama; fokusnya adalah rezim \textbf{bermemori tetap, streaming inkremental, bebas-kamus} dengan pembaruan \texttt{partial\_fit} $O(1)$ per \emph{byte} (membedakan fase \texttt{fit()} awal bertahap dengan pembaruan \texttt{partial\_fit()} satu lintasan berikutnya) dan deteksi anomali berlatensi mikrodetik. Kontribusi utama kami meliputi:
 \begin{enumerate}[leftmargin=1.5em]
-    \item \textbf{Sketsa Konteks Multi-Orde Independen-$N$:} mengadaptasi sketsa $n$-gram Count-Min 2-hash \cite{cormode2005cms,talbot2007cmslm,goyal2012cms} ke model \emph{byte} PPM/Dirichlet rekursif \cite{cleary1984ppm} dengan akumulasi $O(N\bar{L}K)$, inferensi $O(L \cdot C)$ independen dari $N$, serta \texttt{partial\_fit} tanpa riwayat (Bagian~\ref{sec:sketch}, Proposisi~\ref{prop:valid}).
-    \item \textbf{LOO Dokumen 2-Hash Per-Tabel Eksak \& Penjaga Noise MDL \emph{Split-Sample}:} pengurangan hitungan per tabel sebelum $\min$ menjamin $P_k^{\LOO} \in (0, 1]$ bagi kalibrasi LLR multi-orde; uji MDL \emph{split-sample} berkalibrasi Student-$t$ Welch--Satterthwaite dijalankan \emph{sebelum} alokasi sketsa penuh (mencegah lonjakan RAM $2\times$) dengan ekspektasi nol identik di bawah sembarang ketimpangan kelas maupun non-normalisasi Count-Min (Bagian~\ref{sec:loo}, Teorema~\ref{prop:mdl}).
-    \item \textbf{Codec Kuantil Dual-Grid 10-Peran Saling Lepas \& Delta-Bytes Terjaga:} mempartisi \texttt{0x01..0xFF} ke 10 himpunan peran saling lepas bebas-\emph{aliasing} untuk kedekatan numerik tahan-\emph{outlier}, ditambah \emph{delta-bytes} berpenjaga nol-MAD untuk gelombang 1D (Bagian~\ref{sec:numeric}, Proposisi~\ref{prop:dualgrid}).
-    \item \textbf{\emph{Context-Triggered Entropy Masking} Bebas-Regex:} mempelajari prefiks normal berentropi kondisional tinggi ($H(B \mid \ctx_K) \ge 3{,}5$ bit) murni dari data latih normal untuk meringkas token acak/UUID ke satu \emph{byte} sentinel tanpa regex---mendongkrak ROC-AUC anomali CSIC~2010 mentah dari 0,7115 menjadi \textbf{0,9616} dalam 15\,MiB RAM sembari menjaga \textbf{1,0000} AUC pada serangan Base64 dan SQLi/XSS di dalam \emph{cookie} (Bagian~\ref{sec:anomaly}).
-    \item \textbf{Skoring Anomali Kejutan Global+Lokal dengan \emph{Log-Sum-Exp Pooling}:} memadukan BPB global dengan \emph{max} atau \emph{Log-Sum-Exp pooling} mulus yang memangkas bias korelasi panjang dokumen heterogen hampir separuh (Bagian~\ref{sec:anomaly}).
+    \item \textbf{Count-Min PPM 2-Hash Aditif dengan LOO Dokumen Per-Tabel Eksak:} Memilih Count-Min aditif standar \cite{cormode2005cms} alih-alih \emph{Conservative Update} (CM-CU \cite{goyal2012cms}) mempertahankan keterbalikan aditif sehingga pengurangan per tabel sebelum $\min$ menjamin $P_k^{\LOO} \in (0, 1]$ bagi kalibrasi LLR bebas kebocoran dengan memori independen-$N$ dan \texttt{partial\_fit} tanpa riwayat (Bagian~\ref{sec:sketch}--\ref{sec:loo}, Proposisi~\ref{prop:valid}).
+    \item \textbf{Penjaga Noise Murni MDL \emph{Split-Sample} Tahan Ketimpangan \& Kolisi:} Memperluas uji homogenitas kompresi \cite{ryabko2017homogeneity} dari tabel kontingensi biner ke penghematan bit kontinu berukuran setara dengan kuantil Student-$t$ Welch--Satterthwaite eksak yang dijalankan \emph{sebelum} alokasi sketsa penuh (mencegah lonjakan RAM $2\times$), dengan ekspektasi nol identik di bawah sembarang ketimpangan maupun non-normalisasi Count-Min (Bagian~\ref{sec:loo}, Teorema~\ref{prop:mdl}).
+    \item \textbf{\emph{Context-Triggered Entropy Masking} Bebas-Regex \& \emph{Log-Sum-Exp Pooling}:} Menjawab langsung masalah saturasi sketsa Had{\v{z}}iosmanovi{\'c} dkk.\ \cite{hadziosmanovic2012ngram} dengan mempelajari prefiks normal berentropi tinggi ($H(B \mid \ctx_K) \ge 3{,}5$ bit) murni dari data normal---mendongkrak ROC-AUC CSIC~2010 mentah dari 0,7115 menjadi \textbf{0,9616} dalam 15\,MiB RAM ($33{,}8\,\mu\text{s}$/req) dengan \textbf{1,0000} AUC pada uji serangan Base64 \& SQLi dalam \emph{cookie}---dipadukan \emph{Log-Sum-Exp pooling} yang memangkas bias panjang heterogen hampir separuh (Bagian~\ref{sec:anomaly}).
+    \item \textbf{Adaptor Rekaman Campuran \emph{Best-Effort} (Sekunder):} Codec kuantil Dual-Grid 10-peran saling lepas dan \emph{delta-bytes} berpenjaga nol-MAD (Bagian~\ref{sec:numeric}, Proposisi~\ref{prop:dualgrid}) diposisikan sebagai adaptor ringan agar satu mesin \emph{byte} tidak runtuh total saat menjumpai angka kontinu seperti ASCII mentah.
 \end{enumerate}
 
 % ============================================================================
@@ -102,11 +101,14 @@ Ketika alur luring dapat membangun kamus korpus penuh, model linear TF-IDF tetap
 \label{sec:related}
 % ============================================================================
 
-\paragraph{Klasifikasi Berbasis Kompresi.}
-Karya terdahulu menerapkan \emph{Prediction by Partial Matching} (PPM) tingkat karakter \cite{cleary1984ppm} dan model kompresi statistik pada kategorisasi teks \cite{teahan2003ppm} serta penyaringan spam \cite{bratko2006spam} lewat minimisasi \emph{cross-entropy}. Cilibrasi dan Vit{\'a}nyi \cite{cilibrasi2005ncd} merumuskan NCD, lalu Jiang dkk.\ \cite{jiang2023gzip} mempopulerkan \texttt{gzip+kNN}. Berbeda dari PPM berbasis \emph{trie} tak terbatas, \texttt{gzip+kNN} kuadratik, dan kompresi kamus per-kelas tak-terkalibrasi (\texttt{zlib(zdict)}), EntroSketch membatasi memori independen dari $N$, memadukan kalibrasi LLR 2-hash LOO dengan uji \emph{noise} MDL tahan-ketimpangan, serta menambahkan codec numerik/sinyal dan \emph{context-triggered entropy masking} bebas-regex.
+\paragraph{Klasifikasi Kompresi Waktu-Linear dan Tingkat Byte.}
+Klasifikasi kompresi per-kelas $O(N)$ memiliki garis keturunan mapan: Frank dkk.\ \cite{frank2000ppm}, Teahan dan Harper \cite{teahan2003ppm}, Marton dkk.\ \cite{marton2005compression}, serta Bratko dkk.\ \cite{bratko2006spam} melatih model PPM dan approximate-MDL per kelas, sedangkan Cilibrasi dan Vit{\'a}nyi \cite{cilibrasi2005ncd} merumuskan NCD berpasangan yang dipopulerkan kembali lewat \texttt{gzip+kNN} \cite{jiang2023gzip}. Penerus linear modern mencakup kamus teleskopik \texttt{zstd} (Zest \cite{kasturi2021zest}), penyaringan multi-kompresor \texttt{zstd} (LFTC \cite{mao2025lftc}), dan \emph{embedding} $n$-gram \emph{byte} (\texttt{byteSteady} \cite{zhang2021bytesteady}). Alih-alih \emph{trie} PPM tak terbatas atau pembangunan ulang kamus, EntroSketch menjaga memori ketat independen-$N$ lewat sketsa Count-Min PPM aditif dengan \texttt{partial\_fit} $O(1)$/\emph{byte} dan kalibrasi LOO dokumen eksak.
 
-\paragraph{Model Bahasa Berbasis Sketsa, Pengkodean Universal, dan \emph{Tile Coding}.}
-Penggunaan sketsa teracak---termasuk \emph{Bloom filter} dan \emph{Count-Min Sketch} \cite{cormode2005cms}---untuk model bahasa $n$-gram berjejak panjang di NLP \cite{talbot2007cmslm,goyal2012cms}. Interpolasi rekursif kami terhubung dengan pengkodean Krichevsky--Trofimov (KT) \cite{krichevsky1981kt} dan \emph{Context-Tree Weighting} (CTW) \cite{willems1995ctw}, sedangkan uji penghematan bit bertumpu pada prinsip MDL Rissanen \cite{rissanen1978mdl} dan kerangka prekuensial Dawid \cite{dawid1984prequential}. Diskretisasi \emph{Dual-Grid} mengadaptasi \emph{CMAC / tile coding} \cite{albus1975cmac,sutton2018rl} pada prefiks kuantil tingkat \emph{byte}.
+\paragraph{Model Bahasa Berbasis Sketsa, Pengkodean Universal, dan Uji \emph{Split-Sample}.}
+Sketsa $n$-gram via \emph{Bloom filter} dan Count-Min \cite{cormode2005cms} dirintis Talbot dan Osborne \cite{talbot2007cmslm} (termasuk penjepitan frekuensi sub-rangkaian) serta Goyal dkk.\ \cite{goyal2012cms} (Count-Min \emph{Conservative Update}, CM-CU). Meski CM-CU menekan galat kueri titik, pembaruan non-linearnya menghalangi penghapusan eksak; EntroSketch sengaja memanfaatkan linearitas Count-Min aditif demi LOO dokumen eksak per tabel. Interpolasi rekursif kami terhubung dengan KT \cite{krichevsky1981kt} dan CTW \cite{willems1995ctw}, sedangkan uji \emph{noise} murni bertumpu pada MDL \cite{rissanen1978mdl}, kerangka prekuensial \cite{dawid1984prequential}, dan uji homogenitas / dua-sampel \emph{split-sample} \cite{ryabko2017homogeneity,lopezpaz2017c2st,pandeva2024ec2st}---dibedakan dari tabel kontingensi biner Ryabko dkk.\ \cite{ryabko2017homogeneity} lewat penghematan bit kontinu berukuran setara yang tahan ketimpangan ekstrem, serta dari uji \emph{e-value} sekuensial (E-C2ST \cite{pandeva2024ec2st}) lewat kalibrasi Student-$t$ satu-tembakan pra-alokasi sketsa. Adaptor Dual-Grid meminjam \emph{tile coding} CMAC \cite{albus1975cmac,sutton2018rl}.
+
+\paragraph{Deteksi Anomali Muatan Byte dan Saturasi Sketsa.}
+Sketsa $n$-gram \emph{byte} untuk deteksi anomali jaringan berawal dari ANAGRAM \cite{wang2006anagram} (\emph{Bloom filter}), sementara de la Torre-Abaitua dkk.\ \cite{delatorre2021csic} menerapkan NCD+SVM tersupervisi pada CSIC~2010. Yang krusial, Had{\v{z}}iosmanovi{\'c} dkk.\ \cite{hadziosmanovic2012ngram} membuktikan bahwa medan protokol acak bervariabilitas tinggi menjenuhkan sketsa $n$-gram bermemori tetap dan memicu alarm palsu. \emph{Context-Triggered Entropy Masking} bebas-regex pada EntroSketch secara langsung memitigasi mekanisme saturasi tersebut tanpa \emph{parser} maupun regex protokol.
 
 % ============================================================================
 \section{Metodologi}
@@ -198,6 +200,7 @@ Untuk klasifikasi $C$-kelas, EntroSketch memelihara satu sketsa latar $\mathcal{
     \hat{c}^{\LOO}(\ctx_k, b_t) &= \min\!\left(\hat{c}^{\LOO}(\ctx_k),\; \min_{r \in \{1, 2\}} \max\!\Big(0,\; P_r^{(k)}[g_r(\ctx_k, b_t)] - n_{x_i, r}^{(p)}\big(g_r(\ctx_k, b_t)\big)\Big)\right).
     \label{eq:doc_loo}
 \end{align}
+Pengurangan per tabel sebelum $\min$ merekonstruksi keadaan Count-Min eksak seolah $x_i$ tidak pernah masuk. Sifat keterbalikan aditif inilah yang mendasari pemilihan Count-Min standar \cite{cormode2005cms} alih-alih \emph{Conservative Update} (CM-CU \cite{goyal2012cms}): meski CM-CU menekan galat kueri titik, pembaruan non-linearnya tidak dapat dikurangkan secara eksak untuk LOO dokumen.
 
 \paragraph{Uji Noise Murni MDL \emph{Size-Matched Split-Sample} (Welch--Satterthwaite).}
 Untuk mengatasi bias ketimpangan kelas, non-normalisasi Count-Min, dan ketergantungan antar-baris LOO tanpa melipatgandakan RAM, kita menjalankan uji \emph{split-sample} sebelum alokasi sketsa penuh. Misalkan $n_{\min} = \min_c N_c$; bila $C < 2$ atau $n_{\min} < 18$, model abstain ($\text{signal\_detected} = \text{false}$). Sebaliknya tetapkan $m = \min(\lfloor n_{\min}/2 \rfloor, \max(9, \lfloor 2000/C \rfloor)) \ge 9$, ambil dua subhimpunan saling lepas berukuran sama $m$ per kelas ($\calD_{\mathrm{fit}, c}$ dan $\calD_{\mathrm{val}, c}$), latih sketsa paruh sementara $\{\tilde{\mathcal{S}}_c\}$ pada $\calD_{\mathrm{fit}, c}$, nilai $\calD_{\mathrm{val}} = \bigcup_c \calD_{\mathrm{val}, c}$, lalu segera bebaskan $\{\tilde{\mathcal{S}}_c\}$. Untuk tiap orde $k \in \{0, \dots, K\}$:
@@ -456,8 +459,8 @@ Tabel~\ref{tab:domains} merangkum benchmark korpus publik nyata, kurva \texttt{p
     \item \textbf{CSIC~2010 HTTP \cite{gimenez2010csic}---Deteksi Anomali Tanpa Label Bebas-Regex (Pemisahan Resmi Saling Lepas: 36.000 \texttt{normalTrafficTraining} $\to$ 61.065 uji = 36.000 \texttt{normalTrafficTest} + 25.065 \texttt{anomalousTrafficTest}):} Pada lalu lintas mentah tanpa modifikasi, \emph{cookie} acak 32-\emph{byte} \texttt{JSESSIONID} meledakkan 5-gram (240.428 5-gram unik dalam 6.000 request): EntroSketch tanpa masker naik dari \textbf{0,7115} ($b=17$) $\to$ \textbf{0,7766} ($b=18$) $\to$ \textbf{0,8086} ($b=19$) $\to$ \textbf{0,8321} ($b=20$, 120\,MiB, $34{,}0\,\mu\text{s}$/req), menyamai \texttt{zlib(zdict)} terlatih (0,8348) serta mengungguli \texttt{len(req)} (0,7110) dan \texttt{CharTFIDF+OneClassSVM} (0,6158). Mengaktifkan \textbf{\emph{Context-Triggered Entropy Masker} bebas-regex} (Bagian~\ref{sec:anomaly}, dipelajari murni dari 3.000 request latih normal tanpa menyentuh uji) menemukan sendiri 28 prefiks normal berentropi tinggi (\texttt{NID=*}, \texttt{\&pwd=}, \texttt{word=}, \texttt{ogin=}), memangkas 5-gram unik $9{,}5\times$ ($240{.}428 \to 25{.}206$), dan melompatkan EntroSketch pada seluruh 61.065 request tanpa modifikasi ke \textbf{0,9616 ROC-AUC} pada $b=17$ (15\,MiB RAM, $33{,}8\,\mu\mathrm{s}$/req), \textbf{0,9621} ($b=18$), dan \textbf{0,9632} ($b=19$)---mengungguli \texttt{zlib(zdict)} (\textbf{0,8731} pada potongan auto-mask 10k identik) maupun \texttt{Exact Markov-5} tak-terbatas (\textbf{0,9276}, $1{.}630{,}8\,\mu\text{s}$/req, $48\times$ lebih lambat, vs.\ EntroSketch \textbf{0,9463} pada 10k identik). Lintas lebar jendela $w \in \{8, 16, 24, 32\}$ pada CSIC~2010 nyata, AUC stabil di \textbf{0,9539}, \textbf{0,9463}, \textbf{0,9426}, dan \textbf{0,9395}. Uji keamanan \emph{adversarial} mencatat \textbf{1,0000 ROC-AUC} baik untuk muatan Base64 acak yang disuntikkan ke jalur URL terstruktur maupun SQLi/XSS yang disuntikkan \emph{di dalam} \texttt{JSESSIONID=} (\texttt{JSESSIONID=A1B2' OR 1=1--<script>}).
     \item \textbf{CSIC~2010 HTTP---Klasifikasi Intrusi Tersupervisi \& \texttt{partial\_fit} Inkremental:} Pada 10.000 request seimbang (75\%/25\%, nol \emph{parser}), EntroSketch ($K=5, b=17$, 30\,MiB) meraih \textbf{97,04\%} (3,18\,d fit / 0,239\,d pred), mengalahkan \texttt{zlib(zdict)} per-kelas $O(N)$ (78,04\%, 1,49\,d pred) sebesar \textbf{+19,00\%} dan \texttt{HashingVectorizer(char 1--5g)+SGD(hinge, $\alpha{=}10^{-5}$)} ter-tuning (95,28\%, 12,06\,d fit / 5,21\,d pred; bawaan $\alpha{=}10^{-4}$ jatuh ke 79,60\%) sebesar \textbf{+1,76\%} pada latih $3{,}8\times$ dan prediksi $21{,}8\times$ lebih cepat, serta $11{,}0\times$ lebih cepat inferensi dari \texttt{CharTFIDF(50k)+LinearSVC} luring (98,36\%, 9,02\,d fit / 2,63\,d pred). Dalam mode \emph{streaming} tanpa riwayat (Gambar~\ref{fig:curves}b, 20\% awal + empat \emph{batch} \texttt{partial\_fit} 20\%), akurasi naik monotonik \textbf{89,80\% $\to$ 96,07\%} pada CSIC~2010 (0,53--1,39\,d/\emph{batch}) dan \textbf{81,48\% $\to$ 85,78\%} pada 20 Newsgroups 6-kelas (1,46--1,99\,d/\emph{batch}; selisih 2,19\% terhadap \emph{batch} penuh 87,97\% akibat kalibrator awal yang tetap).
     \item \textbf{\emph{Log-Sum-Exp Pooling} pada Aliran Berpanjang Heterogen:} Pada log normal berpanjang $15\times$ heterogen (80--1.200 byte) dengan injeksi SQL 20-\emph{byte}, \emph{Log-Sum-Exp pooling} ($\tau=0{,}5$, Pers.~\eqref{eq:anomaly}) memangkas korelasi bias panjang hampir separuh ($+0{,}385 \to \mathbf{+0{,}206}$, sedangkan pengurangan $n_{\mathrm{eff}}$ naif mengalami \emph{over-correction} ke $-0{,}827$) dengan AUC tetap \textbf{1,0000}, dan menaikkan tipis AUC CSIC~2010 auto-mask (0,9349 vs.\ 0,9345 pada potongan 2k).
-    \item \textbf{UCR \texttt{ECG5000} \cite{dau2019ucr} ($N=4{.}998, L=140$):} Lintas 5 \emph{seed}, \emph{delta-bytes} EntroSketch ($K=4, b=17$, 1,66\,d) mencetak \textbf{93,78\% $\pm$ 0,59\%}, tertinggal dari model penjaga fase/amplitudo (\texttt{FFT+LogReg} 97,62\%, \texttt{LightGBM} 99,04\%, \texttt{HistGBDT} 99,12\%, \texttt{RF} 99,25\%) akibat hilangnya \emph{DC offset}, amplitudo global, dan fase detak pada normalisasi MAD. Pada anomali tanpa label, ia meraih \textbf{0,7853} AUC (0,61\,d), melampaui \texttt{AR(4)} (0,3087), tipis di bawah \texttt{Sliding-Window IF} (0,8176), dan di bawah \texttt{Flat IF} (0,9478).
-    \item \textbf{Audit FWER 1.000 Permutasi Label Data Nyata \& Daya Uji Sinyal Moderat:} Memvalidasi Teorema~\ref{prop:mdl} langsung di atas distribusi \emph{byte} dunia nyata berekor berat (1.000 permutasi label acak, $K=5, b=16$): \textbf{0/250 FP} pada 20 Newsgroups 6-kelas ($N=600, m=50$, $\max z = +3{,}13$), \textbf{0/250 FP} pada 20 Newsgroups 90/10 ($N=400, m=20$, $\max z = +2{,}67$), \textbf{0/250 FP} tepat di lantai $m=9$ pada 20 Newsgroups 95/5 ($N=360, n_{\min}=18$, $\max z = +3{,}88$ ditolak Student-$t$ eksak), dan \textbf{1/250 FP} pada CSIC~2010 99/1 ($N=2000, m=10$, $\max z = +3{,}68$)---total \textbf{1/1.000 FP (0,10\%, CI Clopper--Pearson 95\% $[0{,}003\%, 0{,}56\%]$)}, ketat di bawah target 0,58\% (ditambah \textbf{0/1.000 FP} pada kontrol sintetis). Pada uji daya sinyal moderat nyata (\texttt{sci.med} vs.\ \texttt{sci.space}, 10 uji tiap rezim), \emph{subsampling} setara mencetak daya \textbf{10/10} pada 90/10 ($m=45$, $z \in [5{,}20;\, 8{,}08]$), \textbf{6/10} pada 95/5 ($m=20$), dan \textbf{2/10} pada 97,5/2,5 ($m=10$), mengkuantifikasi jujur \emph{trade-off} galat Tipe~I vs.\ Tipe~II.
+    \item \textbf{UCR \texttt{ECG5000} \cite{dau2019ucr} ($N=4{.}998, L=140$; pembagian 75\%/25\% terstratifikasi, berbeda dari split baku UCR 10\%/90\%):} Lintas 5 \emph{seed}, \emph{delta-bytes} EntroSketch ($K=4, b=17$, 1,66\,d) mencetak \textbf{93,78\% $\pm$ 0,59\%}, tertinggal dari model penjaga fase/amplitudo (\texttt{FFT+LogReg} 97,62\%, \texttt{LightGBM} 99,04\%, \texttt{HistGBDT} 99,12\%, \texttt{RF} 99,25\%) akibat hilangnya \emph{DC offset}, amplitudo global, dan fase detak pada normalisasi MAD. Pada anomali tanpa label, ia meraih \textbf{0,7853} AUC (0,61\,d), melampaui \texttt{AR(4)} (0,3087), tipis di bawah \texttt{Sliding-Window IF} (0,8176), dan di bawah \texttt{Flat IF} (0,9478).
+    \item \textbf{Audit FWER 1.000 Permutasi Label Data Nyata \& Daya Uji Sinyal Moderat:} Memvalidasi Teorema~\ref{prop:mdl} langsung di atas distribusi \emph{byte} dunia nyata berekor berat (1.000 permutasi label acak, $K=5, b=16$): \textbf{0/250 FP} pada 20 Newsgroups 6-kelas ($N=600, m=50$, $\max z = +3{,}13$), \textbf{0/250 FP} pada 20 Newsgroups 90/10 ($N=400, m=20$, $\max z = +2{,}67$), \textbf{0/250 FP} tepat di lantai $m=9$ pada 20 Newsgroups 95/5 ($N=360, n_{\min}=18$, $\max z = +3{,}88$ ditolak Student-$t$ eksak), dan \textbf{1/250 FP} pada CSIC~2010 99/1 ($N=2000, m=10$, $\max z = +3{,}68$)---total \textbf{1/1.000 FP (0,10\%, CI Clopper--Pearson 95\% $[0{,}003\%, 0{,}56\%]$)}, ketat di bawah target 0,58\% (ditambah \textbf{0/1.000 FP} pada kontrol sintetis). Pada uji daya sinyal moderat nyata (\texttt{sci.med} vs.\ \texttt{sci.space}, 10 uji tiap rezim), \emph{subsampling} setara mencetak daya \textbf{10/10} pada 90/10 ($m=45$, $z \in [5{,}20;\, 8{,}08]$), \textbf{6/10} pada 95/5 ($m=20$), dan \textbf{2/10} pada 97,5/2,5 ($m=10$). Pada uji adu langsung di CSIC~2010 HTTP timpang melawan uji tabel kontingensi Fisher-eksak \emph{split-sample} Ryabko dkk.\ \cite{ryabko2017homogeneity} (FWER setara $\alpha=0{,}0058$, 20--40 uji), seluruh metode mencatat \textbf{0/40 FP} pada permutasi nol 99/1; pada sketsa berukuran setara $m=10$ (95/5 dan 99/1), penghematan bit kontinu (Teorema~\ref{prop:mdl}) mempertahankan daya lebih tinggi (\textbf{4/20} dan \textbf{1/20}) dibanding diskretisasi kontingensi biner (\textbf{0/20} dan \textbf{0/20}), sementara uji Fisher-eksak 50/50 tak-seimbang meraih daya lebih tinggi (\textbf{12/20} dan \textbf{6/20}) karena memanfaatkan seluruh dokumen mayoritas---mengkuantifikasi jujur \emph{trade-off} \emph{subsampling} setara.
     \item \textbf{Kontrol Sintetis, Ablasi Dual-Grid, \& Batas Konteks Lokal:} EntroSketch meraih \textbf{99,83\%} protokol biner 4-kelas (5-\emph{seed} 99,90\% $\pm$ 0,08\%), \textbf{96,00\%} sinyal 1D (5-\emph{seed} 97,20\% $\pm$ 0,95\%), \textbf{1,0000} AUC anomali HTTP panjang-setara (7,6\,ms pred, $62\times$ lebih cepat dari \texttt{zlib(zdict)}), dan \textbf{0,9989} \emph{glitch} 1D. Pada tabel bersih, Dual-Grid 10-peran mengungguli ASCII pada MagicTelescope ($73{,}71\% \to 83{,}43\%$, 5-\emph{seed} 83,58\% $\pm$ 0,32\%) dan Spambase ($89{,}23\% \to 90{,}96\%$, 5-\emph{seed} 91,73\% $\pm$ 1,10\%), di bawah ASCII pada Adult yang didominasi nol (83,97\% vs.\ 85,31\%, 5-\emph{seed} 84,16\% $\pm$ 0,33\%), dan tertinggal 2,6--5,1\% dari \texttt{HistGBDT}. Pada XOR jarak jauh (\emph{byte} 5 $\oplus$ \emph{byte} 45, jarak $> K$), EntroSketch mencetak 50,6\% sesuai batas teori model konteks-$K$.
 \end{itemize}
 
@@ -536,9 +539,7 @@ EntroSketch menghadirkan pembelajar waktu-linear bebas-kamus dan agnostik-penyan
 
 % ============================================================================
 {\small
-\begin{thebibliography}{17}
-\small
-\setlength{\itemsep}{1pt}
+\begin{thebibliography}{28}
 \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 
 \bibitem{albus1975cmac}
@@ -576,6 +577,16 @@ A.~P. Dawid.
 \newblock Present position and potential developments: Some personal views: Statistical theory: The prequential approach.
 \newblock \emph{Journal of the Royal Statistical Society: Series A}, 147(2):278--292, 1984.
 
+\bibitem{delatorre2021csic}
+G.~de~la~Torre-Abaitua, L.~F. Lago-Fern{\'a}ndez, and D.~Arroyo.
+\newblock A compression-based method for detecting anomalies in textual data.
+\newblock \emph{Entropy}, 23(5):618, 2021.
+
+\bibitem{frank2000ppm}
+E.~Frank, C.~Chui, and I.~H. Witten.
+\newblock Text categorization using compression models.
+\newblock In \emph{Proceedings of the Data Compression Conference (DCC)}, pages 200--209, 2000.
+
 \bibitem{gimenez2010csic}
 C.~Torrano~Gim{\'e}nez, A.~P{\'e}rez~Villegas, and G.~{\'A}lvarez~Mara{\~n}{\'o}n.
 \newblock HTTP data set CSIC 2010.
@@ -586,10 +597,20 @@ A.~Goyal, H.~Daum{\'e}~III, and G.~Cormode.
 \newblock Sketch algorithms for estimating point queries in NLP.
 \newblock In \emph{Proceedings of the 2012 Joint Conference on Empirical Methods in Natural Language Processing and Computational Natural Language Learning (EMNLP-CoNLL)}, pages 1093--1103, 2012.
 
+\bibitem{hadziosmanovic2012ngram}
+D.~Had{\v{z}}iosmanovi{\'c}, L.~Simionato, D.~Bolzoni, E.~Zambon, and S.~Etalle.
+\newblock N-gram against the machine: On the feasibility of the n-gram network analysis for binary protocols.
+\newblock In \emph{Proceedings of the 15th International Symposium on Research in Attacks, Intrusions, and Defenses (RAID)}, pages 354--373, 2012.
+
 \bibitem{jiang2023gzip}
 Z.~Jiang, M.~Yang, M.~Tsirlin, R.~Tang, Y.~Dai, and J.~Lin.
 \newblock ``Low-resource'' text classification: A parameter-free classification method with compressors.
 \newblock In \emph{Findings of the Association for Computational Linguistics: ACL 2023}, pages 6810--6828, 2023.
+
+\bibitem{kasturi2021zest}
+N.~Kasturi and I.~L. Markov.
+\newblock Text ranking and classification using data compression.
+\newblock In \emph{NeurIPS 2021 Workshop on I (Still) Can't Believe It's Not Better (arXiv:2112.15586)}, 2021.
 
 \bibitem{krichevsky1981kt}
 R.~E. Krichevsky and V.~K. Trofimov.
@@ -601,10 +622,35 @@ F.~T. Liu, K.~M. Ting, and Z.-H. Zhou.
 \newblock Isolation forest.
 \newblock In \emph{IEEE International Conference on Data Mining (ICDM)}, pages 413--422, 2008.
 
+\bibitem{lopezpaz2017c2st}
+D.~Lopez-Paz and M.~Oquab.
+\newblock Revisiting classifier two-sample tests.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2017.
+
+\bibitem{mao2025lftc}
+Y.~Mao, P.~Liu, T.~Cui, and C.~Liu.
+\newblock Low-resource fast text classification based on intra-class and inter-class distance calculation.
+\newblock In \emph{Proceedings of the 31st International Conference on Computational Linguistics (COLING)}, 2025.
+
+\bibitem{marton2005compression}
+Y.~Marton, N.~Wu, and L.~Hellerstein.
+\newblock On compression-based text classification.
+\newblock In \emph{Proceedings of the 27th European Conference on Information Retrieval (ECIR)}, pages 300--314, 2005.
+
+\bibitem{pandeva2024ec2st}
+T.~Pandeva, T.~Bakker, C.~A. Naesseth, and P.~Forr{\'e}.
+\newblock E-valuating classifier two-sample tests.
+\newblock \emph{Transactions on Machine Learning Research (TMLR)}, 2024.
+
 \bibitem{rissanen1978mdl}
 J.~Rissanen.
 \newblock Modeling by shortest data description.
 \newblock \emph{Automatica}, 14(5):465--471, 1978.
+
+\bibitem{ryabko2017homogeneity}
+B.~Ryabko, A.~Guskov, and I.~Selivanova.
+\newblock Using data-compressors for statistical analysis of problems on homogeneity testing and classification.
+\newblock \emph{arXiv preprint arXiv:1701.04028}, 2017.
 
 \bibitem{sutton2018rl}
 R.~S. Sutton and A.~G. Barto.
@@ -621,10 +667,20 @@ W.~J. Teahan and D.~J. Harper.
 \newblock Using compression-based language models for text categorization.
 \newblock In \emph{Language Modeling for Information Retrieval}, pages 141--165. Springer, 2003.
 
+\bibitem{wang2006anagram}
+K.~Wang, J.~J. Parekh, and S.~J. Stolfo.
+\newblock Anagram: A content anomaly detector resistant to mimicry attack.
+\newblock In \emph{Proceedings of the 9th International Symposium on Recent Advances in Intrusion Detection (RAID)}, pages 226--248, 2006.
+
 \bibitem{willems1995ctw}
 F.~M.~J. Willems, Y.~M. Shtarkov, and T.~J. Tjalkens.
 \newblock The context-tree weighting method: Basic properties.
 \newblock \emph{IEEE Transactions on Information Theory}, 41(3):653--664, 1995.
+
+\bibitem{zhang2021bytesteady}
+X.~Zhang, A.~Drouin, and R.~Li.
+\newblock byteSteady: Fast classification using byte-level n-gram embeddings.
+\newblock \emph{arXiv preprint arXiv:2106.13302}, 2021.
 
 \end{thebibliography}
 }
