@@ -19,7 +19,7 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, SGDClassifier
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +620,8 @@ class EntroSketchClassifier:
         max_bytes: int = 8192,
         calibrate: bool = True,
         mdl_z_threshold: float = 3.1,
+        mdl_gate: bool = True,
+        online_calibrate: bool = False,
     ):
         self.max_order = max_order
         self.sketch_bits = sketch_bits
@@ -627,6 +629,8 @@ class EntroSketchClassifier:
         self.max_bytes = max_bytes
         self.calibrate = calibrate
         self.mdl_z_threshold = mdl_z_threshold
+        self.mdl_gate = mdl_gate
+        self.online_calibrate = online_calibrate
 
     def _extract_llr_features(
         self, docs: Sequence[bytes], y_idx_for_loo: Optional[np.ndarray] = None
@@ -685,67 +689,75 @@ class EntroSketchClassifier:
         self.calibrator_: Optional[LogisticRegression] = None
 
         self.bg_sketch_: Optional[ByteContextSketch] = None
-        if C < 2 or n_min < 18:
+        if self.mdl_gate:
+            if C < 2 or n_min < 18:
+                self.mdl_bit_gain_ = 0.0
+                self.mdl_z_score_ = 0.0
+                self.mean_bg_bpb_ = 8.0
+                self.signal_detected_ = False
+                return self
+
+            rng_mdl = np.random.default_rng(42)
+            m_half = min(n_min // 2, max(9, 2000 // C))
+            val_docs: List[bytes] = []
+            val_y_list: List[int] = []
+            half_sketches: List[ByteContextSketch] = []
+            for c in range(C):
+                idx_c_all = np.flatnonzero(y_idx == c)
+                perm_c = rng_mdl.permutation(idx_c_all)
+                fit_c = [docs[int(i)] for i in perm_c[:m_half]]
+                val_c = [docs[int(i)] for i in perm_c[m_half : 2 * m_half]]
+                half_sketches.append(ByteContextSketch(self.max_order, self.sketch_bits).update(fit_c))
+                val_docs.extend(val_c)
+                val_y_list.extend([c] * m_half)
+
+            val_y = np.asarray(val_y_list, dtype=int)
+            K1 = self.max_order + 1
+            bpb_mdl = np.empty((len(val_docs), C, K1), dtype=np.float64)
+            for c in range(C):
+                bpb_mdl[:, c], _ = half_sketches[c].score_docs_bpb(val_docs, leave_one_out=False)
+            del half_sketches  # Free half-sketches BEFORE allocating full sketches!
+
+            true_bpb = bpb_mdl[np.arange(len(val_y)), val_y, :]
+            sum_all_bpb = np.sum(bpb_mdl, axis=1)
+            other_mean_bpb = (sum_all_bpb - true_bpb) / max(1, C - 1)
+            gains_per_order = other_mean_bpb - true_bpb
+            order_means = np.mean(gains_per_order, axis=0)
+
+            # Stratified within-class variance + Welch-Satterthwaite Student-t critical value!
+            stratum_vars = np.empty((C, K1), dtype=np.float64)
+            for c in range(C):
+                stratum_vars[c] = np.var(gains_per_order[val_y == c], axis=0, ddof=1)
+            sum_v = np.sum(stratum_vars, axis=0)
+            sum_v2 = np.sum(stratum_vars * stratum_vars, axis=0)
+
+            order_zs = np.zeros(K1, dtype=np.float64)
+            order_pass = np.zeros(K1, dtype=bool)
+            for k in range(K1):
+                if sum_v[k] <= 1e-18:
+                    order_zs[k] = 0.0
+                    continue
+                se_k = math.sqrt(sum_v[k] / (C * C * m_half))
+                z_k = float(order_means[k] / se_k)
+                nu_k = (m_half - 1.0) * (sum_v[k] * sum_v[k]) / max(sum_v2[k], 1e-36)
+                t_crit_k = _student_t_crit(self.mdl_z_threshold, nu_k)
+                order_zs[k] = z_k
+                order_pass[k] = bool(order_means[k] > 1e-4 and z_k > t_crit_k)
+
+            self.mdl_bit_gain_ = float(np.max(order_means))
+            self.mdl_z_score_ = float(np.max(order_zs))
+            self.signal_detected_ = bool(np.any(order_pass))
+
+            if not self.signal_detected_:
+                self.mean_bg_bpb_ = 8.0
+                return self
+        else:
             self.mdl_bit_gain_ = 0.0
             self.mdl_z_score_ = 0.0
-            self.mean_bg_bpb_ = 8.0
-            self.signal_detected_ = False
-            return self
-
-        rng_mdl = np.random.default_rng(42)
-        m_half = min(n_min // 2, max(9, 2000 // C))
-        val_docs: List[bytes] = []
-        val_y_list: List[int] = []
-        half_sketches: List[ByteContextSketch] = []
-        for c in range(C):
-            idx_c_all = np.flatnonzero(y_idx == c)
-            perm_c = rng_mdl.permutation(idx_c_all)
-            fit_c = [docs[int(i)] for i in perm_c[:m_half]]
-            val_c = [docs[int(i)] for i in perm_c[m_half : 2 * m_half]]
-            half_sketches.append(ByteContextSketch(self.max_order, self.sketch_bits).update(fit_c))
-            val_docs.extend(val_c)
-            val_y_list.extend([c] * m_half)
-
-        val_y = np.asarray(val_y_list, dtype=int)
-        K1 = self.max_order + 1
-        bpb_mdl = np.empty((len(val_docs), C, K1), dtype=np.float64)
-        for c in range(C):
-            bpb_mdl[:, c], _ = half_sketches[c].score_docs_bpb(val_docs, leave_one_out=False)
-        del half_sketches  # Free half-sketches BEFORE allocating full sketches!
-
-        true_bpb = bpb_mdl[np.arange(len(val_y)), val_y, :]
-        sum_all_bpb = np.sum(bpb_mdl, axis=1)
-        other_mean_bpb = (sum_all_bpb - true_bpb) / max(1, C - 1)
-        gains_per_order = other_mean_bpb - true_bpb
-        order_means = np.mean(gains_per_order, axis=0)
-
-        # Stratified within-class variance + Welch-Satterthwaite Student-t critical value!
-        stratum_vars = np.empty((C, K1), dtype=np.float64)
-        for c in range(C):
-            stratum_vars[c] = np.var(gains_per_order[val_y == c], axis=0, ddof=1)
-        sum_v = np.sum(stratum_vars, axis=0)
-        sum_v2 = np.sum(stratum_vars * stratum_vars, axis=0)
-
-        order_zs = np.zeros(K1, dtype=np.float64)
-        order_pass = np.zeros(K1, dtype=bool)
-        for k in range(K1):
-            if sum_v[k] <= 1e-18:
-                order_zs[k] = 0.0
-                continue
-            se_k = math.sqrt(sum_v[k] / (C * C * m_half))
-            z_k = float(order_means[k] / se_k)
-            nu_k = (m_half - 1.0) * (sum_v[k] * sum_v[k]) / max(sum_v2[k], 1e-36)
-            t_crit_k = _student_t_crit(self.mdl_z_threshold, nu_k)
-            order_zs[k] = z_k
-            order_pass[k] = bool(order_means[k] > 1e-4 and z_k > t_crit_k)
-
-        self.mdl_bit_gain_ = float(np.max(order_means))
-        self.mdl_z_score_ = float(np.max(order_zs))
-        self.signal_detected_ = bool(np.any(order_pass))
-
-        if not self.signal_detected_:
-            self.mean_bg_bpb_ = 8.0
-            return self
+            self.signal_detected_ = C >= 2
+            if not self.signal_detected_:
+                self.mean_bg_bpb_ = 8.0
+                return self
 
         # Step 2: Allocate full sketches ONLY when signal is detected (after half-sketches freed!)
         self.bg_sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
@@ -767,16 +779,25 @@ class EntroSketchClassifier:
         X_llr, bpb_bg, _ = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
         self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
         if self.calibrate:
-            self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
-            self.calibrator_.fit(X_llr, cal_y)
+            if self.online_calibrate:
+                self.calibrator_ = SGDClassifier(loss="log_loss", alpha=1e-4, random_state=42)
+                for _ in range(5):
+                    self.calibrator_.partial_fit(X_llr, cal_y, classes=np.arange(C))
+            else:
+                self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
+                self.calibrator_.fit(X_llr, cal_y)
 
         return self
 
     def partial_fit(self, X_new: Any, y_new: np.ndarray) -> "EntroSketchClassifier":
-        """True O(bytes) streaming update of background and per-class sketches!"""
+        """True O(bytes) streaming update of background/class sketches (+ optional prequential SGD calibrator)!"""
         docs = self.serializer_.transform(X_new)
         class_to_idx = {c: i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_to_idx[v] for v in np.asarray(y_new)], dtype=int)
+        # Prequential online calibrator update BEFORE inserting new docs (strictly leakage-free!)
+        if self.online_calibrate and self.calibrator_ is not None and self.bg_sketch_ is not None:
+            X_preq, _, _ = self._extract_llr_features(docs, y_idx_for_loo=None)
+            self.calibrator_.partial_fit(X_preq, y_idx)
         if self.bg_sketch_ is not None:
             self.bg_sketch_.update(docs)
         for c in range(len(self.class_sketches_)):

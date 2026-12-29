@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "EntroSketch: Linear-Time Byte-Stream Learning and Anomaly Detection via Multi-Order Entropy Context Sketches"
+title: "EntroSketch: Fixed-Memory Streaming Byte-Stream Learning and Payload Anomaly Detection via Multi-Order Entropy Sketches"
 message: "If you use this technical preprint, algorithm, or benchmark code, please cite it using the metadata below."
 type: software
 authors:
@@ -24,8 +24,9 @@ abstract: >-
   EntroSketch is a fixed-memory O((C+1)KM) streaming byte/entropy learner with
   O(1)-per-byte incremental partial_fit updates and N-independent O(L*C) inference.
   It combines additive 2-Hash Count-Min Multi-Order PPM/Dirichlet sketches with
-  exact per-table 2-hash document LOO calibration, a memory-optimal Size-Matched
-  Split-Sample MDL pure-noise guard with exact Welch-Satterthwaite Student-t
-  calibration, zero-regex Context-Triggered Entropy Masking with Log-Sum-Exp
-  window anomaly pooling, and best-effort 10-way disjoint Dual-Grid Quantile and
-  delta-byte codecs for mixed numeric and 1D waveform streams.
+  exact per-table 2-hash document LOO calibration (beating CM-CU + 10% holdout
+  across 7/7 ablations) and optional prequential online SGD calibration, a
+  memory-optimal Size-Matched Split-Sample MDL pure-noise guard with
+  Welch-Satterthwaite Student-t calibration, and zero-regex Context-Triggered
+  Entropy Masking with Log-Sum-Exp window anomaly pooling for templated wire
+  protocols (with best-effort numeric/waveform codecs in Appendix A).
