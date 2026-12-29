@@ -35,7 +35,7 @@ flowchart TD
 
 ## 2. Hasil Eksperimen Utama (Algoritma Terpadu & Baseline Modern)
 
-*Lingkungan pengujian:* AMD Ryzen 5 PRO 3500U (4C/8T, 14 GiB RAM, Linux), Python 3.13.13, NumPy 2.5.3, SciPy 1.18.1, `scikit-learn` 1.9.1, `LightGBM` 4.7.0, dan `libzstd` 1.6.0 C-native. Bahasa runtime dilabeli eksplisit di seluruh tabel.
+*Lingkungan pengujian:* AMD Ryzen 5 PRO 3500U (4C/8T, 14 GiB RAM, Linux), Python 3.13.13, NumPy 2.5.3, SciPy 1.18.1, `scikit-learn` 1.9.1, `LightGBM` 4.7.0, `libzstd` 1.6.0 C-native, C++ `Vowpal Wabbit` 9.11.9, dan C++ `FastText` (`-O3 -march=native`, 8T). Bahasa runtime dilabeli eksplisit di seluruh tabel.
 
 ### 2.1 20 Newsgroups 20-Kelas Penuh (`N = 18.846`, Tanpa Header/Footer/Kutipan)
 
@@ -44,32 +44,35 @@ flowchart TD
 | Per-Class `zlib(zdict)` (32 KiB/kls) | Py / C zlib | 0.6 MiB | 42.70% | 0.20s | 25.50s |
 | Per-Class `zstd` Dict (110 KiB/kls) | Native C `libzstd` | 2.15 MiB | 53.44% | 2.78s | 2.65s |
 | `Zest` Telescoping `zstd` (16/64/110K) + LR | C `libzstd` + Py | 3.71 MiB | 54.33% | 23.66s | 7.93s |
+| `Vowpal Wabbit` (1-pass, `b=22`, logistic, 2g) | Native C++ VW | 64 MiB | 63.24% | **1.31s** | 0.25s |
+| `FastText` (1-pass / 25-ep, subword 3-5g) | Native C++ (8T) | 127.8 MiB | 9.63% / 68.91% | 7.36 / 29.64s | 0.80s |
 | Tuned `HashVec(char 1-5g)+SGD(hinge, 1e-5)` | Py / Cython | 80 MiB | 65.94% | 255.54s | 16.56s |
 | `Hashed Char N-Gram (1-5g, 2^18)+LinearSVC` | Py / Cython | 40 MiB | 69.38% | 134.55s | 10.08s |
-| **EntroSketch (`K=5, b=16`)** | Native Rust (8T) | 105 MiB | **70.31%** | 25.26s | 7.30s |
-| **EntroSketch (`K=5, b=17`)** | Native Rust (8T) | 210 MiB | **70.61%** | 30.79s | 12.96s |
-| Offline `WordTFIDF(30k, 1-2g)+LogReg` | Py / Cython | ~5 MiB | **72.07%** | 58.33s | **2.72s** |
+| **EntroSketch (`K=5, b=16`, 1-pass sketches)** | Native Rust (8T) | 105 MiB | **70.31%** | 25.26s | 7.30s |
+| **EntroSketch (`K=5, b=17`, 1-pass sketches)** | Native Rust (8T) | 210 MiB | **70.61%** | 30.79s | 12.96s |
+| Multi-pass `Vowpal Wabbit` (5-pass, `b=22`, 1g+L2) | Native C++ VW | 64 MiB | 71.07% | 3.48s | **0.14s** |
+| Offline `WordTFIDF(30k, 1-2g)+LogReg` | Py / Cython | ~5 MiB | **72.07%** | 58.33s | 2.72s |
 
-### 2.2 Ablasi: Count-Min Aditif + Exact LOO (1 Lintasan) vs. CM-CU (10% Holdout & 5-Fold CV)
+### 2.2 Ablasi 7/7 Lengkap: Count-Min Aditif + Exact LOO (1 Lintasan) vs. CM-CU (10% Holdout & 5-Fold CV)
 
 | Dataset & Lebar Sketsa | **Add-CM + Exact LOO (1p)** | Add-CM + 10% | CM-CU + 10% | CM-CU + 5-Fold CV (6p) | LOO vs. 10% / 5-CV |
 |---|---:|---:|---:|---:|---:|
 | 20NG 6-cls (`N=300, b=16`) | 69.33% | 56.00% | 54.67% | **72.00%** | +14.66% / -2.67% |
 | 20NG 6-cls (`N=600, b=16`) | **68.00%** | 64.67% | 65.33% | 64.67% | +2.67% / +3.33% |
-| 20NG 6-cls (`N=5.851, b=15`, ketat) | **87.29%** | 84.48% | 84.89% | — | +2.40% / — |
-| 20NG 6-cls (`N=5.851, b=16`) | **87.90%** | 86.06% | 86.47% | — | +1.43% / — |
+| 20NG 6-cls (`N=5.851, b=15`, ketat) | 87.29% | 84.48% | 84.89% | **87.70%** | +2.40% / -0.41% |
+| 20NG 6-cls (`N=5.851, b=16`) | 87.90% | 86.06% | 86.47% | **88.93%** | +1.43% / -1.03% |
 | 20NG 6-cls (`N=5.851, b=17`) | 87.63% | 87.49% | 87.56% | **87.90%** | +0.07% / -0.27% |
 | CSIC 2010 (`N=2.000, b=15`, ketat) | **94.80%** | 82.40% | 82.80% | **94.80%** | +12.00% / 0.00% |
 | CSIC 2010 (`N=2.000, b=16`) | **96.00%** | 85.40% | 85.40% | 95.80% | +10.60% / +0.20% |
 
-### 2.3 Ringkasan Lintas-Domain (CSIC 2010, LogHub BGL, Non-IID Drift, & Audit FWER)
+### 2.3 Ringkasan Lintas-Domain (CSIC 2010, Covariate Shift, Diagnostik BGL, & Audit FWER)
 
 | Benchmark | Baselines | **EntroSketch (Terpadu)** | Temuan Kunci |
 |---|---|---|---|
-| **CSIC 2010 HTTP** (Sup, 10k) | `zstd`: 77.6% \| `Zest`: 75.6% \| `HashChar`: 88.4% \| `SGD`: 95.3% \| **`SVC`: 98.4%** | **97.04%** (`3.18s` / `0.24s` Rust) | `+19.4%` vs `zstd`, `+8.6%` vs `HashChar`, `+1.8%` vs `SGD` |
+| **CSIC 2010 HTTP** (Sup, 10k) | `zstd`: 77.6% \| VW-5p: 87.0% \| FT-1p: 50.2% \| FT-25ep: 97.9% \| **`SVC`: 98.4%** | **97.04%** (`3.18s` / `0.24s` Rust) | `+10.1%` vs C++ VW; 1-pass vs 25-ep FastText |
 | **CSIC 2010 HTTP** (Anom, 61k) | `len`: 0.711 \| `zstd`: 0.878* \| `zlib`: 0.873* \| `Markov-5`: 0.928* | **0.9616*** (`b=17`, 15 MiB) / `0.9463*` (10k) | Auto-mask bebas-regex (`33.8 us/req`) |
-| **CSIC Non-IID Drift** (`GET->POST`) | L-BFGS beku: `92.50%` (`94.02%` POST) \| Luring: `97.05%` | **94.80%** (**96.28%** POST, `b=16`) | *Warm prequential SGD* (`+2.30%` total / `+2.26%` POST) |
-| **LogHub BGL Logs** (Anom, 5-seed) | `len`: 0.550 \| `zlib`: 0.902 \| OCSVM: 0.936 \| **`zstd*`: 0.968** | **0.9275** (BPB global, 5 MiB) / `0.883` (LSE) | Auto-mask temukan `-M0-N`/`-M1-N`; krono drift `0.35--0.58` |
+| **CSIC Covariate Shift** (`GET->POST`) | L-BFGS beku: `92.50%` (`94.02%` POST) \| Luring: `97.05%` | **94.80%** (**96.28%** POST, `b=16`) | *Warm prequential SGD* (`+2.30%` total / `+2.26%` POST) |
+| **Diagnostik BGL Logs** (2k, 5-seed) | `len`: 0.550 \| `zlib`: 0.902 \| OCSVM: 0.936 \| **`zstd*`: 0.968** | `0.9275` (BPB global, 5 MiB) / `0.883` (LSE) | Batas transfer: auto-mask temukan `-M0-N`/`-M1-N`; krono drift `0.35--0.58` |
 | **IID 5-Batch `partial_fit`** | 20% awal -> 4x 20% batch (tanpa riwayat) | CSIC (`b=16`): `90.9%` -> **`92.95%`** \| 20NG (`b=18`): `84.55%` -> **`85.58%`** | *Warm prequential SGD* konsisten naik tanpa *cold-start* |
 | **Log-Sum-Exp Pooling** (`tau=0.5`) | `max`: bias `+0.385` \| naif `n_eff`: `-0.827` | **Bias `+0.206`**, **AUC `1.0000`** | Pangkas korelasi panjang hampir separuh |
 | **Audit Masker (Transfer & Batas)** | JSON+UUID (`b=15`, terkunci) & Prosa 20NG | `b64_in_url`/`sqli_in_token`: **1.0000** \| Base64url dlm token: **0.4640** | Prosa alami memicu `1.445` pemicu (khusus protokol bertemplat) |

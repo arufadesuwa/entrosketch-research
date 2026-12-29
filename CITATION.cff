@@ -24,11 +24,10 @@ abstract: >-
   EntroSketch is a fixed-memory O((C+1)KM) streaming byte/entropy learner with
   O(1)-per-byte incremental partial_fit updates and N-independent O(L*C) inference.
   It combines additive 2-Hash Count-Min Multi-Order PPM/Dirichlet sketches with
-  exact per-table 2-hash document LOO calibration (matching offline 5-fold CV
-  CM-CU from a single sketch pass and beating CM-CU + 10% holdout across 7/7
-  ablations) and warm-started prequential online SGD calibration, a
-  memory-optimal Size-Matched Split-Sample MDL pure-noise guard with
-  Welch-Satterthwaite Student-t calibration, and zero-regex Context-Triggered
-  Entropy Masking with Log-Sum-Exp window anomaly pooling evaluated on real
-  CSIC 2010 HTTP wire bytes and LogHub BlueGene/L supercomputer RAS logs (with
-  best-effort numeric/waveform codecs in Appendix A).
+  exact per-table 2-hash document LOO calibration (within 1% of offline 6-pass
+  5-fold CV CM-CU from a single sketch pass and beating single-pass CM-CU + 10%
+  holdout across 7/7 ablations) and warm-started prequential online SGD under
+  non-IID covariate shift, a memory-optimal Size-Matched Split-Sample MDL
+  pure-noise guard with Welch-Satterthwaite Student-t calibration, and
+  zero-regex Context-Triggered Entropy Masking with Log-Sum-Exp anomaly pooling
+  benchmarked against C++ Vowpal Wabbit, C++ FastText, and native-C libzstd.
