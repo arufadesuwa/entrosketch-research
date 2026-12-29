@@ -98,10 +98,27 @@ A(x) = \frac{1}{2}\left(\frac{1}{L}\sum_{t=0}^{L-1} s_t\right) + \frac{1}{2}\max
 - **Baseline luring (waktu vektorisasi + fit dipisah transparan):** **`CharTFIDF(1-6g, 100k)+LinearSVC` = 89.27%** (`vec=20.86s` + `fit=5.06s`, uji `5.08s+0.04s`); `CharTFIDF+ComplementNB` = `87.29%` (`vec=20.86s` + `fit=0.13s`); `WordTFIDF(20k, 1-2g)+LogReg` = `86.88%` (`vec=2.31s` + `fit=3.97s` = `6.28s` total — lebih cepat dari Rust EntroSketch `9.08s`).
 - **Baseline *streaming* tanpa kosakata (*zero-vocab*):** `HashingVectorizer(char 1-6g, 2^19, signed)+SGD(200)` = `85.03%` (`vec=25.97s` + `fit=17.16s`); `HashingVectorizer(raw)+ComplementNB` = `84.76%` (`vec=9.73s` + `fit=0.39s`); `ResoHD` = `77.58%` (kanal IDF 512-dim; `74.2%` dasar).
 
-### 3.2 Ringkasan Lintas-Domain, Anomali Panjang-Setara, 5-Seed Nyata, & 1.000 Uji *Noise*
+#### Kurva Pareto RAM--Akurasi--Latensi pada 20 Newsgroups Penuh (`N=5.851`, Rust)
+*(Default `K=5, b=19` ditetapkan a priori sebelum sapuan — nol test-set tuning.)*
+
+| Konfig `(K, b)` | Slot `M=2^b` | Total RAM (`C=6`) | Akurasi Uji | Total Waktu (Fit+Pred) |
+|---|---:|---:|---:|---:|
+| `(5, 16)` | 65.536 | **35 MiB** (8x hemat) | 87.83% | 7.22s |
+| `(5, 17)` | 131.072 | **70 MiB** (4x hemat) | **88.38%** | 8.99s |
+| `(5, 18)` | 262.144 | 140 MiB | 87.29% | 9.53s |
+| `(5, 19)` (default) | 524.288 | 280 MiB | 87.97% | 10.13s |
+| `(3, 18)` | 262.144 | 84 MiB | **88.11%** | **3.99s** |
+| `(4, 18)` | 262.144 | 112 MiB | 87.35% | 6.59s |
+| `(6, 18)` | 262.144 | 168 MiB | 87.42% | 13.95s |
+
+### 3.2 Ringkasan Lintas-Domain (Korpus Non-Tabular Publik Nyata + Kontrol Sintetis) & 1.000 Uji *Noise*
 
 | Benchmark | Baselines | **EntroSketch (Terpadu)** | Rerata 5-Seed / Temuan |
 |---|---|---|---|
+| **CSIC 2010 HTTP Nyata** (Clf, 10k) | `HashVec+SGD`: 79.16% \| **`TFIDF+SVC`: 98.36%** | **97.04%** (`3.18s` / `0.24s`) | **+17.88%** vs streaming, 9--11x cepat |
+| **CSIC 2010 HTTP Nyata** (Anom, 61k) | `len`: 0.711 \| `zlib(zdict)`: 0.835 / 0.856* | **0.8321** (`b=20`) / **0.9336*** (`b=19`) | **+0.077 AUC***, 2.1x cepat (`30 us/req`) |
+| **UCR ECG5000 Nyata** (Clf, 5-seed) | `FFT+LR`: 97.6% \| **`HGBDT`: 99.1%** | 93.78% +/- 0.59% (`1.66s`) | Konfirmasi hilang amp/fase delta-bytes |
+| **UCR ECG5000 Nyata** (Anom, AUC) | `AR(4)`: 0.309 \| `SW-IF`: 0.818 \| **`Flat IF`: 0.948** | 0.7853 (`0.61s`) | Delta-bytes invarian-geser |
 | **Raw Binary Protocols** (4 cls, `N=2400`) | `gzip+kNN` (550): 62.0% | **99.83%** (0.35s Rust) | **99.90% +/- 0.08%** |
 | **1D Waveforms** (4 cls, `N=2000`) | `RF`: 92.8% \| `FFT+LR`: 96.0% \| **`HGBDT`: 98.4%** | 96.00% (delta-bytes) | **97.20% +/- 0.95%** |
 | **Spambase** (`N=4.6k, P=57 > 48`) | ASCII: 89.23% \| **`HGBDT`: 95.66%** | Dual-Grid (2B tag): 90.96% | **91.73% +/- 1.10%** |
@@ -134,7 +151,7 @@ A(x) = \frac{1}{2}\left(\frac{1}{L}\sum_{t=0}^{L-1} s_t\right) + \frac{1}{2}\max
 ## 5. Keterbatasan Jujur & Berkas
 1. Titik buta terhadap interaksi XOR jarak jauh (`> K` byte).
 2. Dual-Grid tabular ($`K=4`$) peka urutan kolom (dengan kebocoran konteks lintas-grid pada $`k \ge 3`$ untuk $`P \le 48`$) dan tertinggal 2.6--5.1% dari `HistGBDT` pada tabel bersih (1.25% pada Adult memakai ASCII mentah).
-3. RAM tumbuh linear terhadap jumlah kelas $`C`$ (`280 MiB` untuk 6 kelas, `840 MiB` untuk 20 kelas pada $`b=19`$, meski $`b=16`$ mempertahankan `87.83%` pada 20 Newsgroups dalam total `35 MiB`).
+3. RAM tumbuh linear terhadap jumlah kelas $`C`$ (`280 MiB` untuk 6 kelas, `840 MiB` untuk 20 kelas pada $`b=19`$, meski $`b=16\text{--}17`$ mempertahankan `87.83--88.38%` pada 20 Newsgroups dalam `35--70 MiB`), dan token acak berentropi tinggi (seperti *cookie* `JSESSIONID` 32-byte pada CSIC 2010 mentah) dapat menjenuhkan sketsa sempit bila tidak disamarkan atau diperbesar ke $`b \ge 19\text{--}20`$.
 4. Syarat $`n_{\min} \ge 18`$ ($`m \ge 9`$) menetapkan batas abstain keras (`signal_detected = false`) bila kelas paling minoritas memiliki `< 18` sampel latih, dan pada ketimpangan kelas ekstrem dengan sinyal lemah, *subsampling* setara ($`2m \le n_{\min}`$) mengorbankan daya deteksi demi ketakbiasan nol eksak.
 5. Operasi $`\max_r`$ pada deteksi anomali menimbulkan bias panjang pada log normal berpanjang sangat heterogen, sedangkan *delta-bytes* MAD per-sampel menghapus *DC offset*/skala dan memperbesar derau $`< 10^{-5}`$ pada segmen datar.
 
