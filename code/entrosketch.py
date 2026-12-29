@@ -19,7 +19,7 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression, SGDClassifier
+from sklearn.linear_model import LogisticRegression
 
 
 # ---------------------------------------------------------------------------
@@ -779,25 +779,73 @@ class EntroSketchClassifier:
         X_llr, bpb_bg, _ = self._extract_llr_features(cal_docs, y_idx_for_loo=cal_y)
         self.mean_bg_bpb_ = float(np.mean(bpb_bg[:, -1]))
         if self.calibrate:
-            if self.online_calibrate:
-                self.calibrator_ = SGDClassifier(loss="log_loss", alpha=1e-4, random_state=42)
-                for _ in range(5):
-                    self.calibrator_.partial_fit(X_llr, cal_y, classes=np.arange(C))
-            else:
-                self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
-                self.calibrator_.fit(X_llr, cal_y)
+            self.calibrator_ = LogisticRegression(C=1.0, max_iter=500)
+            self.calibrator_.fit(X_llr, cal_y)
 
         return self
 
+    @staticmethod
+    def _prequential_sgd_step(
+        calibrator: LogisticRegression,
+        X: np.ndarray,
+        y: np.ndarray,
+        lr: float = 0.05,
+        l2: float = 1e-3,
+        batch_size: int = 32,
+        epochs: int = 2,
+    ) -> None:
+        """Warm-started mini-batch online logistic SGD on LogisticRegression weights."""
+        rng = np.random.default_rng(42)
+        W = calibrator.coef_.copy()
+        b = calibrator.intercept_.copy()
+        N = len(y)
+        if N == 0:
+            return
+        is_binary = W.shape[0] == 1
+        for _ in range(epochs):
+            perm = rng.permutation(N)
+            for s in range(0, N, batch_size):
+                idx = perm[s : s + batch_size]
+                xb = X[idx]
+                yb = y[idx]
+                bs = float(len(idx))
+                if is_binary:
+                    z = np.clip(xb @ W[0] + b[0], -30.0, 30.0)
+                    p = 1.0 / (1.0 + np.exp(-z))
+                    diff = (p - yb.astype(np.float64)) / bs
+                    gW = diff @ xb + l2 * W[0]
+                    gb = float(np.sum(diff))
+                    gn = float(np.linalg.norm(gW))
+                    if gn > 5.0:
+                        gW *= 5.0 / gn
+                    W[0] -= lr * gW
+                    b[0] -= lr * gb
+                else:
+                    z = xb @ W.T + b[None, :]
+                    z -= np.max(z, axis=1, keepdims=True)
+                    ez = np.exp(z)
+                    p = ez / np.sum(ez, axis=1, keepdims=True)
+                    p[np.arange(len(idx)), yb] -= 1.0
+                    p /= bs
+                    gW = p.T @ xb + l2 * W
+                    gb = np.sum(p, axis=0)
+                    gn = float(np.linalg.norm(gW))
+                    if gn > 5.0:
+                        gW *= 5.0 / gn
+                    W -= lr * gW
+                    b -= lr * gb
+        calibrator.coef_ = W
+        calibrator.intercept_ = b
+
     def partial_fit(self, X_new: Any, y_new: np.ndarray) -> "EntroSketchClassifier":
-        """True O(bytes) streaming update of background/class sketches (+ optional prequential SGD calibrator)!"""
+        """True O(bytes) streaming update of background/class sketches (+ optional warm prequential SGD)!"""
         docs = self.serializer_.transform(X_new)
         class_to_idx = {c: i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_to_idx[v] for v in np.asarray(y_new)], dtype=int)
         # Prequential online calibrator update BEFORE inserting new docs (strictly leakage-free!)
         if self.online_calibrate and self.calibrator_ is not None and self.bg_sketch_ is not None:
             X_preq, _, _ = self._extract_llr_features(docs, y_idx_for_loo=None)
-            self.calibrator_.partial_fit(X_preq, y_idx)
+            self._prequential_sgd_step(self.calibrator_, X_preq, y_idx)
         if self.bg_sketch_ is not None:
             self.bg_sketch_.update(docs)
         for c in range(len(self.class_sketches_)):
