@@ -346,6 +346,27 @@ Tabel~\ref{tab:scaling} menguji email mentah dari 6 kelas tetap 20 Newsgroups (\
 
 \begin{table}[t]
 \centering
+\caption{Adu skalabilitas terpadu dan \emph{baseline} teks \emph{streaming}/luring pada 20 Newsgroups 6-kelas (75\%/25\% terstratifikasi, dilengkapi rerata 5-\emph{seed} Rust $\pm$ sd).}
+\label{tab:scaling}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+\textbf{Ukuran ($N_{\mathrm{tr}}/N_{\mathrm{te}}$)} & \textbf{\texttt{gzip+kNN}} & \textbf{Acc Py} & \textbf{Fit / Pred Py} & \textbf{Acc Rust} & \textbf{Fit / Pred Rust} & \textbf{Rerata 5-Seed} & \textbf{$z$ MDL} \\
+\midrule
+300 (225 / 75), $b{=}18$ & 41,33\% (1,49\,d) & \textbf{68,00\%} & 2,04\,d / 0,34\,d & \textbf{68,00\%} & 0,59\,d / 0,06\,d & 70,40\% $\pm$ 4,95\% & 5,6 \\
+600 (450 / 150), $b{=}18$ & 37,33\% (5,70\,d) & \textbf{67,33\%} & 4,65\,d / 0,53\,d & \textbf{67,33\%} & 1,10\,d / 0,10\,d & 78,40\% $\pm$ 4,06\% & 14,3 \\
+1.600 (1200 / 400), $b{=}18$ & 49,50\% (43,01\,d) & \textbf{82,50\%} & 12,25\,d / 1,73\,d & \textbf{82,50\%} & 2,67\,d / 0,25\,d & 82,70\% $\pm$ 1,48\% & 24,2 \\
+5.851 (4388 / 1463), $b{=}19$ & $>5$\,mnt ($O(N^2)$) & \textbf{87,97\%} & 42,00\,d / 5,96\,d & \textbf{87,97\%} & 9,08\,d / 0,90\,d & 87,87\% $\pm$ 0,49\% & 55,6 \\
+\midrule
+\multicolumn{8}{@{}l@{}}{\scriptsize Luring (vek + fit): \texttt{CharTFIDF+LinearSVC} 89,27\% (20,86+5,06\,d) \textbar\ \texttt{CharTFIDF+CompNB} 87,29\% (20,86+0,13\,d) \textbar\ \texttt{WordTFIDF+LogReg} 86,88\% (2,31+3,97\,d)} \\
+\multicolumn{8}{@{}l@{}}{\scriptsize Streaming bebas-kamus (vek + fit): \texttt{HashVec(char)+SGD} 85,03\% (25,97+17,16\,d) \textbar\ \texttt{HashVec(char)+CompNB} 84,76\% (9,73+0,39\,d) \textbar\ \texttt{ResoHD} 77,58\%} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[t]
+\centering
 \caption{Kurva Pareto RAM--Akurasi--Latensi lintas lebar sketsa $b$ dan orde maks $K$ pada 20 Newsgroups 6-kelas penuh ($N=5{.}851$, total waktu fit+pred Rust; $K=5, b=19$ ditetapkan \emph{a priori}).}
 \label{tab:pareto}
 \resizebox{0.92\textwidth}{!}{%
@@ -366,34 +387,13 @@ Orde $K$ ($b{=}18$) & $(6, 18)$ & 262.144 & 168\,MiB & 87,42\% & 13,95\,d \\
 }
 \end{table}
 
-\begin{table}[t]
-\centering
-\caption{Adu skalabilitas terpadu dan \emph{baseline} teks \emph{streaming}/luring pada 20 Newsgroups 6-kelas (75\%/25\% terstratifikasi, dilengkapi rerata 5-\emph{seed} Rust $\pm$ sd).}
-\label{tab:scaling}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}rrrrrrrr@{}}
-\toprule
-\textbf{Ukuran ($N_{\mathrm{tr}}/N_{\mathrm{te}}$)} & \textbf{\texttt{gzip+kNN}} & \textbf{Acc Py} & \textbf{Fit / Pred Py} & \textbf{Acc Rust} & \textbf{Fit / Pred Rust} & \textbf{Rerata 5-Seed} & \textbf{$z$ MDL} \\
-\midrule
-300 (225 / 75), $b{=}18$ & 41,33\% (1,49\,d) & \textbf{68,00\%} & 2,04\,d / 0,34\,d & \textbf{68,00\%} & 0,59\,d / 0,06\,d & 70,40\% $\pm$ 4,95\% & 5,6 \\
-600 (450 / 150), $b{=}18$ & 37,33\% (5,70\,d) & \textbf{67,33\%} & 4,65\,d / 0,53\,d & \textbf{67,33\%} & 1,10\,d / 0,10\,d & 78,40\% $\pm$ 4,06\% & 14,3 \\
-1.600 (1200 / 400), $b{=}18$ & 49,50\% (43,01\,d) & \textbf{82,50\%} & 12,25\,d / 1,73\,d & \textbf{82,50\%} & 2,67\,d / 0,25\,d & 82,70\% $\pm$ 1,48\% & 24,2 \\
-5.851 (4388 / 1463), $b{=}19$ & $>5$\,mnt ($O(N^2)$) & \textbf{87,97\%} & 42,00\,d / 5,96\,d & \textbf{87,97\%} & 9,08\,d / 0,90\,d & 87,87\% $\pm$ 0,49\% & 55,6 \\
-\midrule
-\multicolumn{8}{@{}l@{}}{\scriptsize Luring (vek + fit): \texttt{CharTFIDF+LinearSVC} 89,27\% (20,86+5,06\,d) \textbar\ \texttt{CharTFIDF+CompNB} 87,29\% (20,86+0,13\,d) \textbar\ \texttt{WordTFIDF+LogReg} 86,88\% (2,31+3,97\,d)} \\
-\multicolumn{8}{@{}l@{}}{\scriptsize Streaming bebas-kamus (vek + fit): \texttt{HashVec(char)+SGD} 85,03\% (25,97+17,16\,d) \textbar\ \texttt{HashVec(char)+CompNB} 84,76\% (9,73+0,39\,d) \textbar\ \texttt{ResoHD} 77,58\%} \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
-
 \subsection{Klasifikasi Lintas-Domain, Deteksi Anomali, dan Verifikasi Noise Tak Seimbang}
 
 Tabel~\ref{tab:domains} merangkum pengujian lintas-domain dengan \emph{baseline} sepadan serta uji 5-\emph{seed} dataset nyata:
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Korpus Non-Tabular Publik Nyata: Serangan Web CSIC~2010 HTTP \& Detak Jantung UCR ECG5000:} Untuk melampaui benchmark sintetis, kami mengevaluasi EntroSketch pada dua dataset publik nyata:
     \begin{enumerate}[leftmargin=1.3em,topsep=2pt,itemsep=2pt]
-        \item \emph{CSIC~2010 HTTP \cite{gimenez2010csic}---Deteksi Anomali Tanpa Label (36.000 latih normal $\to$ 61.065 uji: 36.000 normal + 25.065 serangan nyata SQLi, XSS, CRLF, \emph{buffer overflow}, dan \emph{path traversal}; murni \emph{raw bytes}, nol \emph{parser}):} Pada lalu lintas mentah tanpa modifikasi, setiap permintaan membawa \emph{cookie} heksadesimal acak 32-\emph{byte} \texttt{JSESSIONID} yang meledakkan kardinalitas 5-gram (240.428 5-gram unik hanya dari 6.000 permintaan), memberikan uji nyata langsung atas saturasi Count-Min: EntroSketch ($K=5, w=16$) meningkat monotonik dari \textbf{0,7115} ($b=17$, 15\,MiB) $\to$ \textbf{0,7766} ($b=18$, 30\,MiB) $\to$ \textbf{0,8086} ($b=19$, 60\,MiB) $\to$ \textbf{0,8321} ($b=20$, 120\,MiB, 3,84\,d fit / 2,08\,d pred, $34{,}0\,\mu\text{s}$/req), melampaui \texttt{len(req)} (0,7110), \texttt{CharTFIDF+OneClassSVM} (0,6158, 18,61\,d pada potongan 4k), dan \texttt{Exact Markov-5} tak-terbatas (0,8223, $669\,\mu\text{s}$/req, $20\times$ lebih lambat), sekaligus menyamai \texttt{zlib(zdict)} terlatih (0,8348, $67{,}0\,\mu\text{s}$/req, $2{,}0\times$ lebih lambat). Menyamarkan \emph{hanya} nilai acak \texttt{JSESSIONID} (\texttt{JSESSIONID=MASKED}) menghilangkan saturasi token sesi: EntroSketch langsung melonjak ke \textbf{0,9267} pada $b=17$ (15\,MiB, $27{,}5\,\mu\text{s}$/req), \textbf{0,9289} ($b=18$), dan \textbf{0,9336} ($b=19$, $29{,}8\,\mu\text{s}$/req)---mengungguli \texttt{zlib(zdict)} terlatih (0,8563, $63{,}1\,\mu\text{s}$/req) sebesar \textbf{+0,0773 ROC-AUC pada latensi 2,1$\times$ lebih cepat} (sementara \texttt{len(req)} tetap 0,7110).
+        \item \emph{CSIC~2010 HTTP \cite{gimenez2010csic}---Deteksi Anomali Tanpa Label (pemisahan resmi korpus yang saling lepas: 36.000 latih \texttt{normalTrafficTraining} $\to$ 61.065 uji gabungan 36.000 \texttt{normalTrafficTest} terpisah + 25.065 \texttt{anomalousTrafficTest} serangan SQLi, XSS, CRLF, \emph{buffer overflow}, dan \emph{path traversal}; murni \emph{raw bytes}, nol \emph{parser}):} Pada lalu lintas mentah tanpa modifikasi, setiap permintaan membawa \emph{cookie} heksadesimal acak 32-\emph{byte} \texttt{JSESSIONID} yang meledakkan kardinalitas 5-gram (240.428 5-gram unik hanya dari 6.000 permintaan), memberikan uji nyata langsung atas saturasi Count-Min: EntroSketch ($K=5, w=16$) meningkat monotonik dari \textbf{0,7115} ($b=17$, 15\,MiB) $\to$ \textbf{0,7766} ($b=18$, 30\,MiB) $\to$ \textbf{0,8086} ($b=19$, 60\,MiB) $\to$ \textbf{0,8321} ($b=20$, 120\,MiB, 3,84\,d fit / 2,08\,d pred, $34{,}0\,\mu\text{s}$/req), melampaui \texttt{len(req)} (0,7110), \texttt{CharTFIDF+OneClassSVM} (0,6158, 18,61\,d pada potongan 4k), dan \texttt{Exact Markov-5} tak-terbatas (0,8223, $669\,\mu\text{s}$/req, $20\times$ lebih lambat), sekaligus menyamai \texttt{zlib(zdict)} terlatih (0,8348, $67{,}0\,\mu\text{s}$/req, $2{,}0\times$ lebih lambat). Menyamarkan \emph{hanya} nilai acak \texttt{JSESSIONID} (\texttt{JSESSIONID=MASKED}) menghilangkan saturasi token sesi: EntroSketch langsung melonjak ke \textbf{0,9267} pada $b=17$ (15\,MiB, $27{,}5\,\mu\text{s}$/req), \textbf{0,9289} ($b=18$), dan \textbf{0,9336} ($b=19$, $29{,}8\,\mu\text{s}$/req)---mengungguli \texttt{zlib(zdict)} terlatih (0,8563, $63{,}1\,\mu\text{s}$/req) sebesar \textbf{+0,0773 ROC-AUC pada latensi 2,1$\times$ lebih cepat} (sementara \texttt{len(req)} tetap 0,7110).
         \item \emph{CSIC~2010 HTTP---Klasifikasi Intrusi Tersupervisi Tanpa Parser (10.000 permintaan seimbang, 75\%/25\%):} EntroSketch ($K=5, b=17$, 30\,MiB) mencetak akurasi \textbf{97,04\%} ($F_1 = 0{,}9698$) dalam \textbf{3,18\,d} fit / \textbf{0,239\,d} pred, mengalahkan \texttt{HashingVectorizer(char 1--5g)+SGD} \emph{streaming} bebas-kamus (79,16\%, 8,78\,d fit / 2,203\,d pred) sebesar \textbf{+17,88\%} ($2{,}8\times$ lebih cepat dilatih dan $9{,}2\times$ lebih cepat inferensi), serta $2{,}8\times$ lebih cepat fit / $11{,}0\times$ lebih cepat inferensi daripada \texttt{CharTFIDF(50k)+LinearSVC} luring (98,36\%, 9,02\,d fit / 2,628\,d pred).
         \item \emph{UCR \texttt{ECG5000} \cite{dau2019ucr}---Gelombang Detak Jantung Klinis 1D Nyata ($N=4{.}998, L=140$):} Lintas 5 \emph{seed} terstratifikasi, \emph{delta-bytes} EntroSketch ($K=4, b=17$, 1,66\,d) meraih \textbf{93,78\% $\pm$ 0,59\%}, secara jujur tertinggal dari model penjaga fase/amplitudo (\texttt{FFT+LogReg} 97,62\% $\pm$ 0,23\%, \texttt{LightGBM} 99,04\% $\pm$ 0,31\%, \texttt{HistGBDT} 99,12\% $\pm$ 0,27\%, \texttt{RF} 99,25\% $\pm$ 0,20\%)---mengonfirmasi langsung catatan Bagian~\ref{sec:numeric} bahwa normalisasi MAD per-sampel menghapus \emph{DC offset}, amplitudo global, dan keselarasan fase detak jantung. Pada deteksi anomali tanpa label (latih hanya pada detak normal), EntroSketch mencetak \textbf{0,7853 ROC-AUC} (0,61\,d), jauh mengungguli residual \texttt{AR(4)} (0,3087), tipis di bawah \texttt{Sliding-Window IF} invarian-geser (0,8176), dan di bawah \texttt{Flat IsolationForest} (0,9478).
     \end{enumerate}
