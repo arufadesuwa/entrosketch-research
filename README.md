@@ -22,7 +22,7 @@ Berlandaskan sketsa $`n`$-gram Count-Min (Talbot & Osborne 2007; Goyal dkk. 2012
 flowchart TD
     X["Raw Input x (Bytes / UTF-8 Text / 1D Signal / JSON / Tabular)"] --> SER["1. Universal Byte Codec (Raw / Guarded Delta-Bytes / Disjoint Dual-Grid QN)"]
     SER --> MDL{"2. Split-Sample MDL Test (Exact Student-t, Free Half-Sketches First)"}
-    MDL -->|"No Signal (Pure Noise)"| STOP["Skip All Full & Bg Sketches -> Return Class Priors (0/1000 FP incl. m=9 99/1)"]
+    MDL -->|"No Signal (Pure Noise)"| STOP["Skip All Full & Bg Sketches -> Return Class Priors (0/1000 FP incl. m=10 99/1)"]
     MDL -->|"Signal Detected"| SK["3. Full 2-Hash Count-Min Multi-Order PPM (Orders 0..K, O((C+1)KM))"]
     SK --> BG["Background Sketch (Pooled All Classes)"]
     SK --> CLS["Per-Class Sketches c = 1..C (N-Independent)"]
@@ -109,7 +109,7 @@ A(x) = \frac{1}{2}\left(\frac{1}{L}\sum_{t=0}^{L-1} s_t\right) + \frac{1}{2}\max
 | **Adult Raw Dicts** (`N=15k`) | ASCII: 85.31% \| **`HGBDT*`: 86.56%** | Dual-Grid: 83.97% | **84.16% +/- 0.33%** |
 | **Anomali: HTTP Panjang-Setara** | `len`: 0.5075 \| `zlib(zdict)` / `Markov-5`: 1.0000 | **ROC-AUC = 1.0000** (7.6ms pred) | **1.0000 +/- 0.0000** (`w=8..32`) |
 | **Anomali: Glitch Sinyal 1D** | `IF(datar)`: 0.9680 \| `SW-IF` / `AR(4)`: 1.0000 | **ROC-AUC = 0.9989** (10.7ms pred) | **0.9992 +/- 0.0003** |
-| **1.000 Uji Noise Murni** (incl. $`m=9`$ 99/1) | FWER nominal $`\le 0.58\%`$ | **0/1.000 FP (0.00%)** (CI $`\le 0.37\%`$) | 5/5 daya uji di 99.5/0.5 |
+| **1.000 Uji Noise Murni** (incl. $`m=10`$ 99/1) | FWER nominal $`\le 0.58\%`$ | **0/1.000 FP (0.00%)** (CI $`\le 0.37\%`$) | 5/5 daya uji di 99.5/0.5 |
 | **Uji Kejujuran: XOR Byte 5 $`\oplus`$ Byte 45** | **ResoHD**: **100.0%** | **50.6%** (batas lokal) | Saling melengkapi |
 
 *Catatan anomali HTTP panjang-setara: setiap payload injeksi ditempatkan menggantikan substring berpanjang persis sama di dalam log normal yang panjangnya bervariasi lebar (`72..148` byte), sehingga `len(doc)` tidak memiliki jalan pintas (`AUC = 0.5075`), sementara `CharTFIDF(2-5g)+OneClassSVM` terbalik di `0.1717` karena $`n`$-gram injeksi baru dibuang sebagai out-of-vocabulary dan normalisasi $`L_2`$ membesarkan bobot boilerplate normal sisanya.*
