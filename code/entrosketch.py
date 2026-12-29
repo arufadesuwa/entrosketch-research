@@ -289,10 +289,10 @@ class UniversalByteSerializer:
                     col = X_arr[:, j]
                     u_mat[:, j] = np.interp(np.where(np.isfinite(col), col, codec.xs_[len(codec.xs_) // 2]), codec.xs_, codec.ps_)
                 c_a = np.minimum(5, (u_mat * 6.0).astype(np.int32)) + 0x80
-                m_a = np.minimum(17, (u_mat * 18.0).astype(np.int32)) + 0x90
-                f_a = np.minimum(63, (u_mat * 64.0).astype(np.int32)) + 0xB0
-                c_b = np.minimum(6, (u_mat * 6.0 + 0.5).astype(np.int32)) + 0x88
-                m_b = np.minimum(18, (u_mat * 18.0 + 0.5).astype(np.int32)) + 0xA4
+                m_a = np.minimum(17, (u_mat * 18.0).astype(np.int32)) + 0x8D
+                f_a = np.minimum(63, (u_mat * 64.0).astype(np.int32)) + 0xB2
+                c_b = np.minimum(6, (u_mat * 6.0 + 0.5).astype(np.int32)) + 0x86
+                m_b = np.minimum(18, (u_mat * 18.0 + 0.5).astype(np.int32)) + 0x9F
                 if P <= 48:
                     buf = np.empty((N, P, 9), dtype=np.uint8)
                     rems = np.array([j % 48 for j in range(P)], dtype=np.uint8)
@@ -310,8 +310,9 @@ class UniversalByteSerializer:
                     flat = buf.reshape(N, P * 9)
                 else:
                     buf = np.empty((N, P, 11), dtype=np.uint8)
-                    idx = np.array([j % (96 * 48) for j in range(P)], dtype=np.int32)
-                    t_hi = (0x20 + (idx // 48)).astype(np.uint8)
+                    idx = np.array([j % (43 * 48) for j in range(P)], dtype=np.int32)
+                    h = idx // 48
+                    t_hi = np.where(h < 29, 0x01 + h, 0xF2 + (h - 29)).astype(np.uint8)
                     rems = (idx % 48).astype(np.uint8)
                     t1_lo = 0x20 + rems
                     t2_lo = 0x50 + rems
@@ -472,6 +473,7 @@ class ByteContextSketch:
         leave_one_out: bool = False,
         return_local_max: bool = False,
         window_size: int = 16,
+        lse_tau: Optional[float] = None,
     ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
         """
         Compute multi-order Bits-Per-Byte matrix of shape (N, max_order + 1) for all docs in O(total bytes)!
@@ -587,8 +589,12 @@ class ByteContextSketch:
                 else:
                     cs = np.cumsum(np.insert(seg, 0, 0.0))
                     win_means = (cs[w:] - cs[:-w]) / w
-                    # Combine global mean + max localized surprise window (catches 10-byte injections!)
-                    local_max[i] = 0.5 * float(np.mean(seg)) + 0.5 * float(np.max(win_means))
+                    if lse_tau is not None and lse_tau > 0.0:
+                        m_val = float(np.max(win_means)) / lse_tau
+                        pooled = lse_tau * (m_val + math.log(float(np.mean(np.exp(win_means / lse_tau - m_val)))))
+                    else:
+                        pooled = float(np.max(win_means))
+                    local_max[i] = 0.5 * float(np.mean(seg)) + 0.5 * pooled
 
         return bpb_mat, local_max
 
@@ -809,24 +815,117 @@ class EntroSketchClassifier:
         return local_score
 
 
+class ContextEntropyMasker:
+    """
+    Zero-regex, protocol-agnostic Context-Triggered High-Entropy Run Masker.
+    Learns fixed-length byte prefixes whose normal next-byte conditional Shannon entropy
+    H(B | ctx) >= entropy_threshold (e.g., random session IDs, UUIDs, auth tokens), and
+    collapses only contiguous alphanumeric/token runs [0-9A-Za-z_-] immediately following
+    those learned normal prefixes into a single sentinel byte (0xFE).
+    """
+
+    TOKEN_BYTES = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")
+
+    def __init__(
+        self,
+        prefix_len: int = 5,
+        entropy_threshold: float = 3.5,
+        min_count: int = 30,
+        min_token_frac: float = 0.95,
+        max_fit_docs: int = 3000,
+    ):
+        self.prefix_len = prefix_len
+        self.entropy_threshold = entropy_threshold
+        self.min_count = min_count
+        self.min_token_frac = min_token_frac
+        self.max_fit_docs = max_fit_docs
+        self.triggers_: set[bytes] = set()
+
+    def fit(self, normal_docs: Sequence[bytes]) -> "ContextEntropyMasker":
+        ctx_counts: Dict[bytes, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+        p = self.prefix_len
+        for doc in normal_docs[: self.max_fit_docs]:
+            n = len(doc)
+            for i in range(p, n):
+                ctx_counts[doc[i - p : i]][doc[i]] += 1
+        triggers: set[bytes] = set()
+        for ctx, cnts in ctx_counts.items():
+            tot = sum(cnts.values())
+            if tot < self.min_count:
+                continue
+            h_cond = -sum((c / tot) * math.log2(c / tot) for c in cnts.values())
+            tok_frac = sum(c for b, c in cnts.items() if b in self.TOKEN_BYTES) / tot
+            if h_cond >= self.entropy_threshold and tok_frac >= self.min_token_frac:
+                triggers.add(ctx)
+        self.triggers_ = triggers
+        return self
+
+    def transform(self, docs: Sequence[bytes]) -> List[bytes]:
+        if not self.triggers_:
+            return list(docs)
+        p = self.prefix_len
+        trigs = self.triggers_
+        toks = self.TOKEN_BYTES
+        out: List[bytes] = []
+        for doc in docs:
+            res = bytearray()
+            i, n = 0, len(doc)
+            while i < n:
+                res.append(doc[i])
+                i += 1
+                if len(res) >= p and bytes(res[-p:]) in trigs:
+                    j = i
+                    while j < n and doc[j] in toks:
+                        j += 1
+                    if j > i:
+                        res.append(0xFE)
+                        i = j
+            out.append(bytes(res))
+        return out
+
+
 class EntroSketchAnomalyDetector:
     """Unsupervised O(N) byte/entropy anomaly detector (fit ONLY on normal records!)."""
 
-    def __init__(self, max_order: int = 5, sketch_bits: int = 18, numeric_aware: bool = True, window_size: int = 16):
+    def __init__(
+        self,
+        max_order: int = 5,
+        sketch_bits: int = 18,
+        numeric_aware: bool = True,
+        window_size: int = 16,
+        context_mask: bool = False,
+        pooling: str = "max",
+        lse_tau: float = 0.5,
+    ):
         self.max_order = max_order
         self.sketch_bits = sketch_bits
         self.numeric_aware = numeric_aware
         self.window_size = window_size
+        self.context_mask = context_mask
+        self.pooling = pooling
+        self.lse_tau = lse_tau
+
+    def _pool_scores(self, docs: Sequence[bytes], leave_one_out: bool) -> np.ndarray:
+        tau = self.lse_tau if self.pooling == "lse" else None
+        _, scores = self.sketch_.score_docs_bpb(
+            docs,
+            leave_one_out=leave_one_out,
+            return_local_max=True,
+            window_size=self.window_size,
+            lse_tau=tau,
+        )
+        assert scores is not None
+        return scores
 
     def fit(self, X_normal: Any) -> "EntroSketchAnomalyDetector":
         self.serializer_ = UniversalByteSerializer(numeric_aware=self.numeric_aware)
         docs = self.serializer_.fit_transform(X_normal)
+        self.masker_: Optional[ContextEntropyMasker] = None
+        if self.context_mask:
+            self.masker_ = ContextEntropyMasker(prefix_len=self.max_order).fit(docs)
+            docs = self.masker_.transform(docs)
         self.sketch_ = ByteContextSketch(self.max_order, self.sketch_bits).update(docs)
-        # Estimate normal LOO BPB distribution for calibrated z-score threshold
-        _, scores_loo = self.sketch_.score_docs_bpb(
-            docs[: min(len(docs), 2000)], leave_one_out=True, return_local_max=True, window_size=self.window_size
-        )
-        assert scores_loo is not None
+        scores_loo = self._pool_scores(docs[: min(len(docs), 2000)], leave_one_out=True)
         self.normal_mean_bpb_ = float(np.mean(scores_loo))
         self.normal_std_bpb_ = float(np.std(scores_loo)) + 1e-6
         return self
@@ -834,6 +933,6 @@ class EntroSketchAnomalyDetector:
     def score_samples(self, X: Any) -> np.ndarray:
         """Higher score = MORE anomalous (higher surprise Bits-Per-Byte!)."""
         docs = self.serializer_.transform(X)
-        _, scores = self.sketch_.score_docs_bpb(docs, leave_one_out=False, return_local_max=True, window_size=self.window_size)
-        assert scores is not None
-        return scores
+        if self.masker_ is not None:
+            docs = self.masker_.transform(docs)
+        return self._pool_scores(docs, leave_one_out=False)

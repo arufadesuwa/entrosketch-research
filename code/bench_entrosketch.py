@@ -1,6 +1,6 @@
 """
 Comprehensive 8-Scenario Benchmark Suite for EntroSketch (Linear-Time Byte/Entropy Context Learner)
-Compares EntroSketch O(N) vs gzip+kNN O(N^2), TF-IDF+LogReg, HistGBDT, IsolationForest, and ResoHD!
+Compares EntroSketch O(N) vs gzip+kNN O(N^2), TF-IDF+LogReg, HistGBDT, and IsolationForest!
 """
 
 from __future__ import annotations
@@ -236,7 +236,7 @@ def main() -> None:
         f"| MI_gain={es.mdl_bit_gain_:+.4f} bpb (z={es.mdl_z_score_:.1f}, bg={es.mean_bg_bpb_:.2f} bpb)",
         flush=True,
     )
-    print(f"  [Reference from earlier: TFIDF(20k)+LogReg=0.8612, TFIDF+SVD+HGBDT=0.8202, TFIDF+RF=0.7970, ResoHD=0.7758]", flush=True)
+    print(f"  [Reference: TFIDF(20k)+LogReg=0.8688, CharTFIDF+LinearSVC=0.8927]", flush=True)
 
     # Small slice comparison vs O(N^2) gzip+kNN!
     tr_s, te_s = tr[:450], te[:150]
@@ -382,7 +382,7 @@ def main() -> None:
     es_bx = EntroSketchClassifier(max_order=4, sketch_bits=17).fit([X_bx[i] for i in tr], y_bx[tr])
     print(
         f"  EntroSketch(seq-only): acc={accuracy_score(y_bx[te], es_bx.predict([X_bx[i] for i in te])):.4f} "
-        f"| signal_detected={es_bx.signal_detected_} | MI_gain={es_bx.mdl_bit_gain_:+.4f} (ResoHD got 1.0000 here!)",
+        f"| signal_detected={es_bx.signal_detected_} | MI_gain={es_bx.mdl_bit_gain_:+.4f} (local-context boundary)",
         flush=True,
     )
 
