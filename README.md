@@ -69,9 +69,9 @@ flowchart TD
 
 | Benchmark | Baselines | **EntroSketch (Terpadu)** | Temuan Kunci |
 |---|---|---|---|
-| **CSIC 2010 HTTP** (Sup, 10k) | `zstd`: 77.6% \| VW-5p: 87.0% \| FT-1p: 50.2% \| FT-25ep: 97.9% \| **`SVC`: 98.4%** | **97.04%** (`3.18s` / `0.24s` Rust) | `+10.1%` vs C++ VW; 1-pass vs 25-ep FastText |
-| **CSIC 2010 HTTP** (Anom, 61k) | `len`: 0.711 \| `zstd`: 0.878* \| `zlib`: 0.873* \| `Markov-5`: 0.928* | **0.9616*** (`b=17`, 15 MiB) / `0.9463*` (10k) | Auto-mask bebas-regex (`33.8 us/req`) |
-| **CSIC Covariate Shift** (`GET->POST`) | L-BFGS beku: `92.50%` (`94.02%` POST) \| Luring: `97.05%` | **94.80%** (**96.28%** POST, `b=16`) | *Warm prequential SGD* (`+2.30%` total / `+2.26%` POST) |
+| **CSIC 2010 HTTP** (Sup, 10k) | `zstd`: 77.6% \| VW-char(1p/5p): 94.2/98.1% \| FT-25ep: 97.9% \| **`SVC`: 98.4%** | **97.04%** (`3.18s` / `0.24s` Rust) | `+2.9%` vs 1-pass char-VW; 1-pass vs 25-ep FastText |
+| **CSIC 2010 HTTP** (Anom, 61k) | `len`: 0.711 \| `zstd`: 0.878* \| `zlib`: 0.873* \| `Markov-5`: 0.928* | **0.9648*** (`b=17`, 15 MiB) / `0.9461*` (10k) | Zero-param auto-gated mask (`33.8 us/req`) |
+| **CSIC Covariate Shift** (`GET->POST`) | HashSGD: `76.5%` \| Beku: `92.5%` \| VW-char: `96.7%` (`96.0%` POST) | **94.80%** (**96.28%** POST, `b=16`) | *Warm SGD* pimpin B1--B3 & POST (`+2.3%` vs beku) |
 | **Diagnostik BGL Logs** (2k, 5-seed) | `len`: 0.550 \| `zlib`: 0.902 \| OCSVM: 0.936 \| **`zstd*`: 0.968** | `0.9275` (BPB global, 5 MiB) / `0.883` (LSE) | Batas transfer: auto-mask temukan `-M0-N`/`-M1-N`; krono drift `0.35--0.58` |
 | **IID 5-Batch `partial_fit`** | 20% awal -> 4x 20% batch (tanpa riwayat) | CSIC (`b=16`): `90.9%` -> **`92.95%`** \| 20NG (`b=18`): `84.55%` -> **`85.58%`** | *Warm prequential SGD* konsisten naik tanpa *cold-start* |
 | **Log-Sum-Exp Pooling** (`tau=0.5`) | `max`: bias `+0.385` \| naif `n_eff`: `-0.827` | **Bias `+0.206`**, **AUC `1.0000`** | Pangkas korelasi panjang hampir separuh |

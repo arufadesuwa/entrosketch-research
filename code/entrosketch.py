@@ -965,8 +965,14 @@ class ContextEntropyMasker:
                                 len_min[ctx] = min(len_min.get(ctx, rlen), rlen)
                                 len_max[ctx] = max(len_max.get(ctx, rlen), rlen)
                                 i = j
-        self.trigger_alpha_ = {c: frozenset(alpha_acc[c]) if alpha_acc[c] else toks for c in triggers}
-        self.trigger_len_bounds_ = {c: (len_min.get(c, 1), len_max.get(c, 1024)) for c in triggers}
+        self.trigger_alpha_ = {
+            c: (frozenset(alpha_acc[c]) if (c in len_min and len_min[c] == len_max[c] and alpha_acc[c]) else toks)
+            for c in triggers
+        }
+        self.trigger_len_bounds_ = {
+            c: ((len_min[c], len_max[c]) if (c in len_min and len_min[c] == len_max[c]) else (1, 1 << 20))
+            for c in triggers
+        }
         return self
 
     def transform(self, docs: Sequence[bytes]) -> List[bytes]:
