@@ -9,8 +9,8 @@ authors:
     affiliation: "Independent Researcher"
 version: "0.2.0"
 date-released: "2026-12-30"
-# After publishing on Zenodo, uncomment and set your official Zenodo DOI:
-# doi: "10.5281/zenodo.XXXXXXX"
+doi: "10.5281/zenodo.25795211"
+url: "https://doi.org/10.5281/zenodo.25795211"
 license: "MIT"
 keywords:
   - compression-based-learning

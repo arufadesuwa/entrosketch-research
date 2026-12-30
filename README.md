@@ -1,5 +1,7 @@
 # EntroSketch: Fixed-Memory Byte-Payload Anomaly Detection and Finite-Sample Pure-Noise Screening via Multi-Order Entropy Sketches
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25795211.svg)](https://doi.org/10.5281/zenodo.25795211)
+
 **Pembelajaran Aliran *Byte* Bermemori Tetap $`O((C+1)KM)`$ dengan *Exact Per-Table 2-Hash Document LOO*, *Size-Matched Split-Sample MDL Pure-Noise Guard*, Kalibrasi *Prequential Online SGD*, dan *Zero-Regex Context-Triggered Entropy Masking***
 
 ---
@@ -108,3 +110,4 @@ flowchart TD
 - Paper Bahasa Indonesia: [entrosketch_id.tex](./entrosketch_id.tex) / [entrosketch_id.pdf](./entrosketch_id.pdf)
 - Sitasi GitHub/Zenodo: [CITATION.cff](./CITATION.cff)
 - Kode Referensi & Reproduksi: [code/entrosketch.py](./code/entrosketch.py), [code/repro_multiseed.py](./code/repro_multiseed.py), [code/bench_entrosketch.py](./code/bench_entrosketch.py)
+- DOI Zenodo Resmi: [https://doi.org/10.5281/zenodo.25795211](https://doi.org/10.5281/zenodo.25795211)
