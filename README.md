@@ -1,4 +1,4 @@
-# EntroSketch: Fixed-Memory Streaming Byte-Stream Learning and Payload Anomaly Detection via Multi-Order Entropy Sketches
+# EntroSketch: Fixed-Memory Byte-Payload Anomaly Detection and Finite-Sample Pure-Noise Screening via Multi-Order Entropy Sketches
 
 **Pembelajaran Aliran *Byte* Bermemori Tetap $`O((C+1)KM)`$ dengan *Exact Per-Table 2-Hash Document LOO*, *Size-Matched Split-Sample MDL Pure-Noise Guard*, Kalibrasi *Prequential Online SGD*, dan *Zero-Regex Context-Triggered Entropy Masking***
 
@@ -75,7 +75,8 @@ flowchart TD
 | **Diagnostik BGL Logs** (2k, 5-seed) | `len`: 0.550 \| `zlib`: 0.902 \| OCSVM: 0.936 \| **`zstd*`: 0.968** | `0.9275` (BPB global, 5 MiB) / `0.883` (LSE) | Batas transfer: auto-mask temukan `-M0-N`/`-M1-N`; krono drift `0.35--0.58` |
 | **IID 5-Batch `partial_fit`** | 20% awal -> 4x 20% batch (tanpa riwayat) | CSIC (`b=16`): `90.9%` -> **`92.95%`** \| 20NG (`b=18`): `84.55%` -> **`85.58%`** | *Warm prequential SGD* konsisten naik tanpa *cold-start* |
 | **Log-Sum-Exp Pooling** (`tau=0.5`) | `max`: bias `+0.385` \| naif `n_eff`: `-0.827` | **Bias `+0.206`**, **AUC `1.0000`** | Pangkas korelasi panjang hampir separuh |
-| **Audit Masker (Transfer & Batas)** | JSON+UUID (`b=15`, terkunci) & Prosa 20NG | `b64_in_url`/`sqli_in_token`: **1.0000** \| Base64url dlm token: **0.4640** | Prosa alami memicu `1.445` pemicu (khusus protokol bertemplat) |
+| **Real LogHub Apache Logs** (2k, 5-seed) | `len`: 0.054 \| `zlib`: 0.946 \| `zstd`/OCSVM: 1.000 | **1.0000 +/- 0.0000** (all 3 pools, 5 MiB) | Severity stripped; beats `zlib` by `+0.054` |
+| **Audit Masker (Per-Trigger Alphabet + Length)** | JSON+UUID (`b=15`, terkunci) & Prosa 20NG | `b64_in_hex_trace`: `0.4640` -> **`1.0000`** \| wrong-len hex: **`1.0000`** | Titik buta Base64url tertutup; prosa alami tetap 1.445 pemicu |
 | **FWER Permutasi Nyata** (1.000 uji) | Nominal `<= 0.58%` \| Macro-Full tak-seimbang: `7--9/100 FP` | **1/1.000 FP (0.10%, CI `<= 0.56%`)** | *Equal-size* cegah inflasi kemencengan `7--9%` |
 | **Raw Binary Protocols** (4 cls) | `gzip+kNN` (550): 62.0% | **99.83%** (`0.35s` Rust) | 5-seed: **99.90% +/- 0.08%** |
 | **Batas Lokal: Byte 5 $`\oplus`$ Byte 45** | Model interaksi non-linear global: 100.0% | **50.6%** (batas konteks-$`K`$) | Batas paritas non-lokal |

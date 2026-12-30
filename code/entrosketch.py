@@ -467,6 +467,19 @@ class ByteContextSketch:
             self.pair_t2_[idx] += np.bincount(h2_p, minlength=self.table_size).astype(np.uint32)
         return self
 
+    def decay(self, gamma: float) -> "ByteContextSketch":
+        """Exponentially decay all sketch counters in-place (0 < gamma <= 1) for non-stationary streams."""
+        if gamma >= 1.0:
+            return self
+        self.c0_ = np.floor(self.c0_ * gamma).astype(np.uint32)
+        self.total_bytes_ = int(np.sum(self.c0_))
+        for idx in range(self.max_order):
+            self.ctx_t1_[idx] = np.floor(self.ctx_t1_[idx] * gamma).astype(np.uint32)
+            self.ctx_t2_[idx] = np.floor(self.ctx_t2_[idx] * gamma).astype(np.uint32)
+            self.pair_t1_[idx] = np.floor(self.pair_t1_[idx] * gamma).astype(np.uint32)
+            self.pair_t2_[idx] = np.floor(self.pair_t2_[idx] * gamma).astype(np.uint32)
+        return self
+
     def score_docs_bpb(
         self,
         docs: Sequence[bytes],
@@ -909,11 +922,14 @@ class ContextEntropyMasker:
         self.min_token_frac = min_token_frac
         self.max_fit_docs = max_fit_docs
         self.triggers_: set[bytes] = set()
+        self.trigger_alpha_: Dict[bytes, frozenset[int]] = {}
+        self.trigger_len_bounds_: Dict[bytes, Tuple[int, int]] = {}
 
     def fit(self, normal_docs: Sequence[bytes]) -> "ContextEntropyMasker":
         ctx_counts: Dict[bytes, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
         p = self.prefix_len
-        for doc in normal_docs[: self.max_fit_docs]:
+        fit_docs = normal_docs[: self.max_fit_docs]
+        for doc in fit_docs:
             n = len(doc)
             for i in range(p, n):
                 ctx_counts[doc[i - p : i]][doc[i]] += 1
@@ -927,6 +943,30 @@ class ContextEntropyMasker:
             if h_cond >= self.entropy_threshold and tok_frac >= self.min_token_frac:
                 triggers.add(ctx)
         self.triggers_ = triggers
+        # Learn per-trigger normal alphabet Sigma_ctx and run-length bounds [L_min, L_max]
+        alpha_acc: Dict[bytes, set[int]] = defaultdict(set)
+        len_min: Dict[bytes, int] = {}
+        len_max: Dict[bytes, int] = {}
+        toks = self.TOKEN_BYTES
+        if triggers:
+            for doc in fit_docs:
+                i, n = 0, len(doc)
+                while i < n:
+                    i += 1
+                    if i >= p:
+                        ctx = doc[i - p : i]
+                        if ctx in triggers:
+                            j = i
+                            while j < n and doc[j] in toks:
+                                alpha_acc[ctx].add(doc[j])
+                                j += 1
+                            rlen = j - i
+                            if rlen > 0:
+                                len_min[ctx] = min(len_min.get(ctx, rlen), rlen)
+                                len_max[ctx] = max(len_max.get(ctx, rlen), rlen)
+                                i = j
+        self.trigger_alpha_ = {c: frozenset(alpha_acc[c]) if alpha_acc[c] else toks for c in triggers}
+        self.trigger_len_bounds_ = {c: (len_min.get(c, 1), len_max.get(c, 1024)) for c in triggers}
         return self
 
     def transform(self, docs: Sequence[bytes]) -> List[bytes]:
@@ -934,7 +974,8 @@ class ContextEntropyMasker:
             return list(docs)
         p = self.prefix_len
         trigs = self.triggers_
-        toks = self.TOKEN_BYTES
+        alphas = self.trigger_alpha_
+        bounds = self.trigger_len_bounds_
         out: List[bytes] = []
         for doc in docs:
             res = bytearray()
@@ -942,13 +983,18 @@ class ContextEntropyMasker:
             while i < n:
                 res.append(doc[i])
                 i += 1
-                if len(res) >= p and bytes(res[-p:]) in trigs:
-                    j = i
-                    while j < n and doc[j] in toks:
-                        j += 1
-                    if j > i:
-                        res.append(0xFE)
-                        i = j
+                if len(res) >= p:
+                    ctx = bytes(res[-p:])
+                    if ctx in trigs:
+                        allowed = alphas[ctx]
+                        lo, hi = bounds[ctx]
+                        j = i
+                        while j < n and doc[j] in allowed:
+                            j += 1
+                        rlen = j - i
+                        if rlen > 0:
+                            res.append(0xFE if lo <= rlen <= hi else 0xFD)
+                            i = j
             out.append(bytes(res))
         return out
 
@@ -975,6 +1021,9 @@ class EntroSketchAnomalyDetector:
         self.lse_tau = lse_tau
 
     def _pool_scores(self, docs: Sequence[bytes], leave_one_out: bool) -> np.ndarray:
+        if self.pooling == "global":
+            bpb_mat, _ = self.sketch_.score_docs_bpb(docs, leave_one_out=leave_one_out, return_local_max=False)
+            return bpb_mat[:, -1]
         tau = self.lse_tau if self.pooling == "lse" else None
         _, scores = self.sketch_.score_docs_bpb(
             docs,
@@ -1005,3 +1054,24 @@ class EntroSketchAnomalyDetector:
         if self.masker_ is not None:
             docs = self.masker_.transform(docs)
         return self._pool_scores(docs, leave_one_out=False)
+
+    def score_and_update(
+        self,
+        X_batch: Any,
+        decay: float = 0.90,
+        z_gate: float = 3.0,
+    ) -> np.ndarray:
+        """Prequential streaming anomaly scoring + rolling exponential decay update (zero label leakage!)."""
+        docs = self.serializer_.transform(X_batch)
+        if self.masker_ is not None:
+            docs = self.masker_.transform(docs)
+        scores = self._pool_scores(docs, leave_one_out=False)
+        # Gate out extreme anomalies before updating so attacks do not poison the normal sketch
+        thresh = self.normal_mean_bpb_ + z_gate * self.normal_std_bpb_
+        keep = [docs[i] for i in range(len(docs)) if scores[i] <= thresh]
+        if keep:
+            self.sketch_.decay(decay).update(keep)
+            kept_sc = scores[scores <= thresh]
+            self.normal_mean_bpb_ = 0.7 * self.normal_mean_bpb_ + 0.3 * float(np.mean(kept_sc))
+            self.normal_std_bpb_ = max(0.05, 0.7 * self.normal_std_bpb_ + 0.3 * float(np.std(kept_sc)))
+        return scores

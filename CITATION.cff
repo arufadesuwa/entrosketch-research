@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "EntroSketch: Fixed-Memory Streaming Byte-Stream Learning and Payload Anomaly Detection via Multi-Order Entropy Sketches"
+title: "EntroSketch: Fixed-Memory Byte-Payload Anomaly Detection and Finite-Sample Pure-Noise Screening via Multi-Order Entropy Sketches"
 message: "If you use this technical preprint, algorithm, or benchmark code, please cite it using the metadata below."
 type: software
 authors:
@@ -7,8 +7,8 @@ authors:
     given-names: "Raditya"
     orcid: "https://orcid.org/0009-0001-5931-4974"
     affiliation: "Independent Researcher"
-version: "0.1.0"
-date-released: "2026-12-29"
+version: "0.2.0"
+date-released: "2026-12-30"
 # After publishing on Zenodo, uncomment and set your official Zenodo DOI:
 # doi: "10.5281/zenodo.XXXXXXX"
 license: "MIT"
